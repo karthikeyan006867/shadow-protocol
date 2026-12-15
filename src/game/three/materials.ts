@@ -25,6 +25,7 @@ export interface FacilityMaterials {
   suitAccentMat: THREE.MeshStandardMaterial;
   suitVisorMat: THREE.MeshStandardMaterial;
   laserBeamMat: THREE.MeshBasicMaterial;
+  applyQuality: (anisotropy: number, translucentGlass: boolean) => void;
   dispose: () => void;
 }
 
@@ -144,9 +145,11 @@ export function createFacilityMaterials(
   suitColor: CosmeticSuitId,
   isSoftwareGl: boolean,
   cols: number,
-  rows: number
+  rows: number,
+  requestedAnisotropy = 8,
+  translucentGlass = true
 ): FacilityMaterials {
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), Math.max(1, requestedAnisotropy));
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
 
@@ -230,17 +233,18 @@ export function createFacilityMaterials(
     })
   );
 
+  const useTransmission = !isSoftwareGl && translucentGlass;
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x67e8f9,
       roughness: 0.08,
       metalness: 0.05,
-      transmission: isSoftwareGl ? 0 : 0.82,
+      transmission: useTransmission ? 0.82 : 0,
       transparent: true,
-      opacity: isSoftwareGl ? 0.36 : 0.92,
+      opacity: useTransmission ? 0.92 : 0.36,
       ior: 1.5,
       thickness: 0.35,
-      clearcoat: 1.0,
+      clearcoat: useTransmission ? 1.0 : 0.25,
       depthWrite: false,
     })
   );
@@ -347,6 +351,20 @@ export function createFacilityMaterials(
     suitAccentMat,
     suitVisorMat,
     laserBeamMat,
+    applyQuality: (anisotropy: number, translucentGlass: boolean) => {
+      const clampedAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), Math.max(1, anisotropy));
+      textures.forEach((t) => {
+        if (t !== shadowTex) {
+          t.anisotropy = clampedAniso;
+          t.needsUpdate = true;
+        }
+      });
+      const useTrans = !isSoftwareGl && translucentGlass;
+      glassMat.transmission = useTrans ? 0.82 : 0;
+      glassMat.opacity = useTrans ? 0.92 : 0.36;
+      glassMat.clearcoat = useTrans ? 1.0 : 0.25;
+      glassMat.needsUpdate = true;
+    },
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

@@ -3,15 +3,114 @@ import { AvatarId, CosmeticSuitId, Player, Settings } from '../../types/game';
 const GUEST_STORAGE_KEY = 'shadow_protocol_guest_profile_v1';
 const SETTINGS_STORAGE_KEY = 'shadow_protocol_settings_v1';
 
+export const GRAPHICS_PRESETS: Record<
+  Exclude<Settings['graphicsQuality'], 'custom'>,
+  Pick<
+    Settings,
+    | 'renderScale'
+    | 'antialias'
+    | 'shadowQuality'
+    | 'shadowSoftness'
+    | 'environmentReflections'
+    | 'dynamicLighting'
+    | 'translucentGlass'
+    | 'volumetricFog'
+    | 'anisotropicFiltering'
+    | 'particleFxDensity'
+    | 'toneMappingMode'
+    | 'ambientLightIntensity'
+    | 'exposure'
+    | 'fpsCap'
+  >
+> = {
+  low: {
+    renderScale: 0.75,
+    antialias: false,
+    shadowQuality: 'off',
+    shadowSoftness: 'basic',
+    environmentReflections: false,
+    dynamicLighting: false,
+    translucentGlass: false,
+    volumetricFog: false,
+    anisotropicFiltering: 1,
+    particleFxDensity: 'low',
+    toneMappingMode: 'neutral',
+    ambientLightIntensity: 1.0,
+    exposure: 1.1,
+    fpsCap: 30,
+  },
+  medium: {
+    renderScale: 1.0,
+    antialias: true,
+    shadowQuality: 'standard',
+    shadowSoftness: 'pcf',
+    environmentReflections: true,
+    dynamicLighting: true,
+    translucentGlass: false,
+    volumetricFog: true,
+    anisotropicFiltering: 4,
+    particleFxDensity: 'medium',
+    toneMappingMode: 'aces',
+    ambientLightIntensity: 0.9,
+    exposure: 1.12,
+    fpsCap: 60,
+  },
+  high: {
+    renderScale: 1.25,
+    antialias: true,
+    shadowQuality: 'high',
+    shadowSoftness: 'soft',
+    environmentReflections: true,
+    dynamicLighting: true,
+    translucentGlass: true,
+    volumetricFog: true,
+    anisotropicFiltering: 8,
+    particleFxDensity: 'high',
+    toneMappingMode: 'aces',
+    ambientLightIntensity: 0.9,
+    exposure: 1.15,
+    fpsCap: 0,
+  },
+  ultra: {
+    renderScale: 1.75,
+    antialias: true,
+    shadowQuality: 'ultra',
+    shadowSoftness: 'soft',
+    environmentReflections: true,
+    dynamicLighting: true,
+    translucentGlass: true,
+    volumetricFog: true,
+    anisotropicFiltering: 16,
+    particleFxDensity: 'high',
+    toneMappingMode: 'agx',
+    ambientLightIntensity: 0.92,
+    exposure: 1.18,
+    fpsCap: 0,
+  },
+};
+
+function isLikelyMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 820;
+}
+
+const initialPreset = isLikelyMobileDevice() ? 'medium' : 'high';
+
 export const DEFAULT_SETTINGS: Settings = {
   musicVolume: 0.45,
   sfxVolume: 0.72,
   muted: false,
-  graphicsQuality: 'high',
+  graphicsQuality: initialPreset,
+  ...GRAPHICS_PRESETS[initialPreset],
+  fieldOfView: 46,
+  showPerfOverlay: false,
   fullscreen: false,
   clickToMove: true,
   mouseSensitivity: 1.0,
+  controlMode: 'auto',
   mobileJoystickSide: 'left',
+  touchJoystickSize: 'standard',
+  hapticFeedback: true,
   themeAccent: 'cyan',
   reducedMotion: false,
 };

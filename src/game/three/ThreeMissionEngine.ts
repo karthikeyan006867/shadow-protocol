@@ -11,6 +11,7 @@ import {
   Objective,
   PuzzleData,
   SecurityCameraDef,
+  Settings,
 } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
 import { AgentRuntime, createAgentRuntime, stepAgentFSM } from '../ai/AgentFSM';
@@ -39,14 +40,14 @@ export interface SceneCallbacks {
   onToast: (message: string, tone?: 'info' | 'success' | 'warn' | 'danger') => void;
   onMissionEnd: (won: boolean, state: GameState) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
+  onPerfSample?: (fps: number, drawCalls: number) => void;
 }
 
 export interface ThreeMissionLaunchConfig {
   mission: Mission;
   difficulty: DifficultyLevel;
   suitColor: CosmeticSuitId;
-  clickToMove: boolean;
-  graphicsQuality: 'low' | 'medium' | 'high';
+  settings: Settings;
   callbacks: SceneCallbacks;
 }
 
@@ -155,14 +156,18 @@ export class ThreeMissionEngine {
   private mats: FacilityMaterials;
   private raycaster = new THREE.Raycaster();
 
+  private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
   private playerLight!: THREE.PointLight;
+  private fogInstance: THREE.FogExp2;
 
   // Player & World state (x = 3D world X, y = 3D world Z to match AgentFSM signature)
   private playerPos = { x: 0, y: 0 };
   private playerFacingRad = 0;
   private moveTarget: { x: number; y: number } | null = null;
   private joystickVec = { x: 0, y: 0 };
+  private touchSprinting = false;
   private characterState: CharacterState = 'IDLE';
 
   private operativeRig!: OperativeRig;
@@ -219,6 +224,17 @@ export class ThreeMissionEngine {
   private camFocusZ = 0;
   private isRightDragging = false;
   private lastPointerX = 0;
+  private activePointers = new Map<number, { x: number; y: number; type: string }>();
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchStartTime = 0;
+  private touchDragMoved = false;
+  private prevPinchDist: number | null = null;
+
+  // Performance sampling & FPS cap
+  private perfFrames = 0;
+  private perfElapsed = 0;
+  private lastRenderTime = performance.now();
 
   // Input & DOM overlay
   private keysDown = new Set<string>();
@@ -234,41 +250,40 @@ export class ThreeMissionEngine {
     this.config = config;
     this.mission = config.mission;
     this.isSoftwareGl = detectSoftwareWebGL();
+    const s = config.settings;
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && config.graphicsQuality !== 'low',
+      antialias: !this.isSoftwareGl && s.antialias,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl
-        ? 1
-        : Math.min(window.devicePixelRatio, config.graphicsQuality === 'high' ? 2 : 1.5)
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && config.graphicsQuality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = this.resolveToneMapping(s.toneMappingMode);
+    this.renderer.toneMappingExposure = s.exposure;
+    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(s));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && s.shadowQuality !== 'off';
+    this.renderer.shadowMap.type = this.resolveShadowType(s.shadowSoftness);
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x070b12);
-    this.scene.fog = new THREE.FogExp2(0x070b12, 0.019);
+    this.fogInstance = new THREE.FogExp2(0x070b12, 0.019);
+    this.scene.fog = s.volumetricFog ? this.fogInstance : null;
 
-    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 160);
+    this.camera = new THREE.PerspectiveCamera(s.fieldOfView, width / height, 0.25, 160);
 
     // Studio environment reflection for metallic & glass PBR surfaces
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envMap = pmrem.fromScene(roomEnv, 0.04).texture;
-    this.scene.environment = this.envMap;
+    this.scene.environment = s.environmentReflections ? this.envMap : null;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -279,7 +294,9 @@ export class ThreeMissionEngine {
       config.suitColor,
       this.isSoftwareGl,
       cols,
-      rows
+      rows,
+      s.anisotropicFiltering,
+      s.translucentGlass
     );
 
     // Floating 3D-projected badge container
@@ -360,19 +377,52 @@ export class ThreeMissionEngine {
     this.failureReason = undefined;
   }
 
+  private computeEffectivePixelRatio(s: Settings): number {
+    if (this.isSoftwareGl) return 1;
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+    return THREE.MathUtils.clamp(baseDpr * s.renderScale, 0.5, 2.5);
+  }
+
+  private resolveShadowSize(quality: Settings['shadowQuality']): number {
+    if (quality === 'ultra') return 4096;
+    if (quality === 'high') return 2048;
+    return 1024;
+  }
+
+  private resolveShadowType(softness: Settings['shadowSoftness']): THREE.ShadowMapType {
+    if (softness === 'basic') return THREE.BasicShadowMap;
+    if (softness === 'pcf') return THREE.PCFShadowMap;
+    return THREE.PCFSoftShadowMap;
+  }
+
+  private resolveToneMapping(mode: Settings['toneMappingMode']): THREE.ToneMapping {
+    if (mode === 'agx') return THREE.AgXToneMapping;
+    if (mode === 'neutral') return THREE.NeutralToneMapping;
+    if (mode === 'reinhard') return THREE.ReinhardToneMapping;
+    return THREE.ACESFilmicToneMapping;
+  }
+
+  private vibrate(pattern: number | number[]): void {
+    if (!this.config.settings.hapticFeedback) return;
+    try {
+      navigator?.vibrate?.(pattern);
+    } catch {
+      // Unsupported browser/device
+    }
+  }
+
   private setupLighting(): void {
+    const s = this.config.settings;
     // Cool sky / dark navy subterranean bounce
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0a101d, 0.9);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0a101d, s.ambientLightIntensity);
+    this.scene.add(this.hemiLight);
 
     // Warm-neutral directional overhead key light
     this.keyLight = new THREE.DirectionalLight(0xf1f5f9, 1.55);
     this.keyLight.position.set(14, 24, 16);
-    this.keyLight.castShadow = !this.isSoftwareGl && this.config.graphicsQuality !== 'low';
-    this.keyLight.shadow.mapSize.set(
-      this.config.graphicsQuality === 'high' ? 2048 : 1024,
-      this.config.graphicsQuality === 'high' ? 2048 : 1024
-    );
+    this.keyLight.castShadow = !this.isSoftwareGl && s.shadowQuality !== 'off';
+    const mapSz = this.resolveShadowSize(s.shadowQuality);
+    this.keyLight.shadow.mapSize.set(mapSz, mapSz);
     const d = 18;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
@@ -386,15 +436,52 @@ export class ThreeMissionEngine {
     this.scene.add(this.keyLight.target);
 
     // Indigo rim light for dramatic 3D silhouette edges
-    const rim = new THREE.DirectionalLight(0x6366f1, 0.55);
-    rim.position.set(-16, 12, -18);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight(0x6366f1, 0.55);
+    this.rimLight.position.set(-16, 12, -18);
+    this.rimLight.visible = s.dynamicLighting;
+    this.scene.add(this.rimLight);
 
     // Subtle personal suit light around the operative
     const suitHex = SUIT_COLOR_HEX[this.config.suitColor] ?? 0x06b6d4;
     this.playerLight = new THREE.PointLight(suitHex, 1.6, 8.5, 1.8);
     this.playerLight.position.set(this.playerPos.x, 1.5, this.playerPos.y);
+    this.playerLight.visible = s.dynamicLighting;
     this.scene.add(this.playerLight);
+  }
+
+  public applySettings(next: Settings): void {
+    if (this.disposed) return;
+    this.config.settings = next;
+
+    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(next));
+    this.renderer.toneMapping = this.resolveToneMapping(next.toneMappingMode);
+    this.renderer.toneMappingExposure = next.exposure;
+
+    const enableShadows = !this.isSoftwareGl && next.shadowQuality !== 'off';
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.renderer.shadowMap.type = this.resolveShadowType(next.shadowSoftness);
+    this.keyLight.castShadow = enableShadows;
+    const nextShadowSz = this.resolveShadowSize(next.shadowQuality);
+    if (this.keyLight.shadow.mapSize.width !== nextShadowSz) {
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+      this.keyLight.shadow.mapSize.set(nextShadowSz, nextShadowSz);
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.hemiLight.intensity = next.ambientLightIntensity;
+    this.scene.environment = next.environmentReflections ? this.envMap : null;
+    this.scene.fog = next.volumetricFog ? this.fogInstance : null;
+    this.rimLight.visible = next.dynamicLighting;
+    this.playerLight.visible = next.dynamicLighting;
+
+    if (Math.abs(this.camera.fov - next.fieldOfView) > 0.1) {
+      this.camera.fov = next.fieldOfView;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.mats.applyQuality(next.anisotropicFiltering, next.translucentGlass);
+    this.handleResize();
   }
 
   private buildFacilityGeometry(): void {
@@ -619,7 +706,12 @@ export class ThreeMissionEngine {
     this.scannerWaveMesh.visible = false;
     this.scene.add(this.scannerWaveMesh);
 
-    const coneRays = this.config.graphicsQuality === 'low' ? 12 : 24;
+    const coneRays =
+      this.config.settings.particleFxDensity === 'low'
+        ? 12
+        : this.config.settings.particleFxDensity === 'high'
+        ? 32
+        : 22;
 
     // 4. Security Cameras
     for (const camDef of this.mission.cameras) {
@@ -693,6 +785,7 @@ export class ThreeMissionEngine {
     dom.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
     dom.addEventListener('contextmenu', this.handleContextMenu);
   }
@@ -705,6 +798,7 @@ export class ThreeMissionEngine {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     dom.removeEventListener('wheel', this.handleWheel);
     dom.removeEventListener('contextmenu', this.handleContextMenu);
   }
@@ -739,18 +833,11 @@ export class ThreeMissionEngine {
     this.keysDown.delete(e.code);
   };
 
-  private handlePointerDown = (e: PointerEvent) => {
-    if (e.button === 2) {
-      this.isRightDragging = true;
-      this.lastPointerX = e.clientX;
-      return;
-    }
-    if (e.button !== 0 || this.isPaused || this.isFinished) return;
-    if (!this.config.clickToMove) return;
-
+  private projectScreenTapToMove(clientX: number, clientY: number): void {
+    if (this.isPaused || this.isFinished || !this.config.settings.clickToMove) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    _rayMouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    _rayMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    _rayMouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _rayMouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(_rayMouse, this.camera);
     if (this.raycaster.ray.intersectPlane(_floorPlane, _rayHit)) {
@@ -761,23 +848,96 @@ export class ThreeMissionEngine {
         this.moveTarget = { x: _rayHit.x, y: _rayHit.z };
       }
     }
+  }
+
+  private handlePointerDown = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: 'touch' });
+      if (this.activePointers.size === 1) {
+        this.touchStartX = e.clientX;
+        this.touchStartY = e.clientY;
+        this.lastPointerX = e.clientX;
+        this.touchStartTime = performance.now();
+        this.touchDragMoved = false;
+        this.prevPinchDist = null;
+      } else if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        this.prevPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.touchDragMoved = true;
+      }
+      return;
+    }
+
+    if (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey)) {
+      this.isRightDragging = true;
+      this.lastPointerX = e.clientX;
+      return;
+    }
+    if (e.button !== 0) return;
+    this.projectScreenTapToMove(e.clientX, e.clientY);
   };
 
   private handlePointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: 'touch' });
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (this.prevPinchDist !== null && Math.abs(dist - this.prevPinchDist) > 1) {
+          const delta = (this.prevPinchDist - dist) * 0.0032;
+          this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + delta, 0.6, 1.65);
+        }
+        this.prevPinchDist = dist;
+        this.touchDragMoved = true;
+        return;
+      }
+
+      if (this.activePointers.size === 1) {
+        const totalDist = Math.hypot(e.clientX - this.touchStartX, e.clientY - this.touchStartY);
+        if (totalDist > 9) {
+          this.touchDragMoved = true;
+        }
+        const dx = e.clientX - this.lastPointerX;
+        this.lastPointerX = e.clientX;
+        if (this.touchDragMoved) {
+          this.targetYaw -= dx * 0.007 * this.config.settings.mouseSensitivity;
+        }
+      }
+      return;
+    }
+
     if (!this.isRightDragging) return;
     const dx = e.clientX - this.lastPointerX;
     this.lastPointerX = e.clientX;
-    this.targetYaw -= dx * 0.008;
+    this.targetYaw -= dx * 0.008 * this.config.settings.mouseSensitivity;
   };
 
   private handlePointerUp = (e: PointerEvent) => {
-    if (e.button === 2) {
+    if (e.pointerType === 'touch') {
+      const wasTracked = this.activePointers.has(e.pointerId);
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) {
+        this.prevPinchDist = null;
+      }
+      if (
+        wasTracked &&
+        this.activePointers.size === 0 &&
+        !this.touchDragMoved &&
+        performance.now() - this.touchStartTime < 280
+      ) {
+        this.projectScreenTapToMove(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (e.button === 2 || e.button === 1 || e.button === 0) {
       this.isRightDragging = false;
     }
   };
 
   private handleWheel = (e: WheelEvent) => {
-    this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + e.deltaY * 0.0008, 0.65, 1.55);
+    this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + e.deltaY * 0.0008, 0.6, 1.65);
   };
 
   private handleResize(): void {
@@ -805,11 +965,19 @@ export class ThreeMissionEngine {
     this.targetYaw += deltaRad;
   }
 
+  public zoomCamera(deltaFactor: number): void {
+    this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + deltaFactor, 0.6, 1.65);
+  }
+
   public setJoystickVector(vx: number, vy: number): void {
     this.joystickVec = { x: vx, y: vy };
     if (Math.abs(vx) > 0.08 || Math.abs(vy) > 0.08) {
       this.moveTarget = null;
     }
+  }
+
+  public setSprinting(sprinting: boolean): void {
+    this.touchSprinting = sprinting;
   }
 
   public setPaused(paused: boolean): void {
@@ -852,6 +1020,7 @@ export class ThreeMissionEngine {
     this.gadgetCooldowns[id] = spec.cooldownSec;
     this.activeGadgets[id] = spec.durationSec;
     audioEngine.playGadget(id);
+    this.vibrate(18);
 
     if (id === 'HOLO_DECOY') {
       this.spawnPingVisual(this.playerPos.x, this.playerPos.y, spec.durationSec, 'HOLO_DECOY');
@@ -1014,6 +1183,7 @@ export class ThreeMissionEngine {
     this.completedInteractables.add(item.id);
     this.interactHoldTimer = 0.45;
     audioEngine.playObjectiveComplete();
+    this.vibrate(22);
 
     if (item.type === 'switch') {
       if (item.linkedId) this.openDoors.add(item.linkedId);
@@ -1079,6 +1249,16 @@ export class ThreeMissionEngine {
     if (this.disposed) return;
 
     const now = performance.now();
+    const cap = this.config.settings.fpsCap;
+    if (!this.isSoftwareGl && cap > 0) {
+      const minIntervalMs = 1000 / cap;
+      if (now - this.lastRenderTime < minIntervalMs * 0.92) {
+        this.scheduleLoop();
+        return;
+      }
+    }
+    this.lastRenderTime = now;
+
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
@@ -1093,6 +1273,18 @@ export class ThreeMissionEngine {
     this.updateVisualsAndCamera(dt);
     this.renderer.render(this.scene, this.camera);
     this.updateProjectedBadges();
+
+    if (this.config.settings.showPerfOverlay && this.config.callbacks.onPerfSample) {
+      this.perfFrames++;
+      this.perfElapsed += dt;
+      if (this.perfElapsed >= 0.5) {
+        const fps = Math.round(this.perfFrames / this.perfElapsed);
+        const drawCalls = this.renderer.info.render.calls;
+        this.config.callbacks.onPerfSample(fps, drawCalls);
+        this.perfFrames = 0;
+        this.perfElapsed = 0;
+      }
+    }
 
     this.scheduleLoop();
   }
@@ -1221,6 +1413,7 @@ export class ThreeMissionEngine {
       if (!this.wasDetectedLastFrame) {
         this.timesDetected++;
         audioEngine.playAlert();
+        this.vibrate([24, 35, 24]);
       }
       const rate =
         this.config.difficulty === 'EASY' ? 42 : this.config.difficulty === 'HARD' ? 76 : 58;
@@ -1283,7 +1476,8 @@ export class ThreeMissionEngine {
       }
     }
 
-    const sprinting = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    const sprinting =
+      this.touchSprinting || this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
     const boostMult = (this.activeGadgets.KINETIC_BOOST ?? 0) > 0 ? 1.45 : 1;
     const baseSpeed = (sprinting ? 9.0 : 6.6) * boostMult;
 

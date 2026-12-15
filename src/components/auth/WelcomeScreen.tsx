@@ -75,7 +75,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
             <div>
               <p className="text-xs text-cyan-300 font-medium">Meridian Research Complex</p>
               <p className="text-sm text-slate-200 mt-0.5">
-                Top-down stealth vision cones, holographic decoys, and terminal ciphers
+                Full 3D stealth vision cones, holographic decoys, and terminal ciphers
               </p>
             </div>
           </div>

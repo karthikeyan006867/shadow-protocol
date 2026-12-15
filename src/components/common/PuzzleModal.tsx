@@ -82,14 +82,14 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
 
         {puzzle.puzzleType === 'circuit' ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {rotations.map((deg, idx) => {
                 const aligned = deg % 360 === 0;
                 return (
                   <button
                     key={idx}
                     onClick={() => handleRotateNode(idx)}
-                    className={`h-24 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors ${
+                    className={`h-20 sm:h-24 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors ${
                       aligned
                         ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-300'
                         : 'bg-[#131b2c] border-slate-700 hover:border-cyan-400 text-cyan-300'

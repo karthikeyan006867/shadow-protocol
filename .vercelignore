@@ -1,0 +1,8 @@
+.aistudio
+.env
+.env.local
+node_modules
+dist
+firebase
+server.js
+*.log

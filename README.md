@@ -11,8 +11,8 @@ A full 3D tactical stealth, social deception, and logic infiltration browser gam
 - **5 Tactical Gadgets**: Holo Decoy (`1`), Signal Scanner (`2`), Distraction Beacon (`3`), Kinetic Boost (`4`), and Security Bypass (`5`), each with cooldowns and visual/audio feedback.
 - **Clerk Authentication & Neon PostgreSQL Persistence**: Guest mode (instant offline campaign), Clerk sign-in and registration, persistent player profiles, achievements, match history, friends & invitations, and paginated leaderboards backed by Neon PostgreSQL serverless queries and verified on the server via `@clerk/backend`.
 - **Optional 4–8 Player Multiplayer**:
-  - Real-time Express + WebSocket (`server.ts`) room sync during stateful Node hosting with private role isolation (`OPERATIVE` vs `DECOY` never exposed to other players).
-- **Responsive Controls & Web Audio**: Desktop keyboard/mouse (`WASD`/Arrows, click-to-move, `E`/`Space` interact, `1–5` gadgets), mobile virtual joystick, and synthesized ambient music & sound effects with independent volume sliders.
+  - Real-time Express + WebSocket (`server.ts`) room sync during stateful Node hosting AND automatic Neon PostgreSQL HTTP sync (`/api/rooms/*`) when deployed to Vercel Serverless, with private role isolation (`OPERATIVE` vs `DECOY` never exposed to other players).
+- **Phone & Computer Controls + Advanced 3D Graphics**: Desktop keyboard/mouse (`WASD`/Arrows, click-to-move, right-drag/`Q`·`R` orbit, wheel zoom, `C` camera presets, `1–5` gadgets), phone/tablet touch controls (customizable virtual joystick, sprint/interact thumb buttons, 1-finger drag orbit, 2-finger pinch zoom, haptics), and full live 3D graphics pipeline tuning (Low/Medium/High/Ultra presets, render scale, shadows, IBL reflections, physical glass refraction, volumetric fog, anisotropic filtering, FOV, exposure, FPS cap).
 
 ## Clerk & Neon Setup
 
@@ -39,6 +39,7 @@ The Express + Vite + WebSocket server runs on `http://localhost:3000`.
 ## Deploying to Vercel
 
 1. Push this repository to GitHub.
-2. Import the project in **Vercel** (`Framework Preset: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
-3. Ensure the **Neon** integration is connected in Vercel (setting `DATABASE_URL` / `POSTGRES_URL`) and add `VITE_CLERK_PUBLISHABLE_KEY` + `CLERK_SECRET_KEY` to Vercel Environment Variables.
-4. **Note on WebSockets**: Vercel Serverless Functions handle `/api/health`, `/api/profile`, `/api/profile/mission`, `/api/leaderboard`, `/api/matches`, `/api/matches/finalize`, `/api/friends/*`, and `/api/rooms/*` against Neon PostgreSQL, while persistent WebSocket rooms require a stateful Node host running `server.ts`.
+2. Import the project in **Vercel** (`vercel.json` configures Vite SPA rewrites, `npm run build` -> `dist`, and `/api/*` serverless functions).
+3. Connect the **Neon** integration in Vercel (setting `DATABASE_URL` / `POSTGRES_URL`) and add `VITE_CLERK_PUBLISHABLE_KEY` + `CLERK_SECRET_KEY` to Vercel Environment Variables.
+4. All endpoints (`/api/health`, `/api/profile`, `/api/profile/mission`, `/api/leaderboard`, `/api/matches`, `/api/matches/finalize`, `/api/friends/*`, `/api/rooms`, `/api/rooms/join`, `/api/rooms/state`, `/api/rooms/action`) run natively as Vercel Serverless Functions against Neon PostgreSQL.
+

@@ -45,8 +45,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Three-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#080c14]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#080c14]/90 backdrop-blur-md safe-pt">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single-line Wordmark */}
           <button
             onClick={() => handleNav(player ? 'menu' : 'welcome')}

@@ -15,7 +15,7 @@ export interface MultiplayerCallbacks {
 }
 
 export interface MultiplayerTransport {
-  mode: 'websocket' | 'unavailable';
+  mode: 'websocket' | 'serverless' | 'unavailable';
   listPublicRooms: () => Promise<Room[]>;
   createRoom: (player: Player, cfg: CreateRoomInput) => Promise<Room>;
   joinRoomByCode: (player: Player, code: string) => Promise<Room>;
@@ -29,66 +29,59 @@ export interface MultiplayerTransport {
   subscribe: (roomId: string, uid: string, cb: MultiplayerCallbacks) => () => void;
 }
 
+async function httpListPublicRooms(): Promise<Room[]> {
+  const res = await fetch('/api/rooms', { headers: await buildAuthHeaders() });
+  if (!res.ok) throw new Error('Unable to load active rooms.');
+  const data = (await res.json()) as { rooms: Room[] };
+  return data.rooms ?? [];
+}
+
+async function httpCreateRoom(player: Player, cfg: CreateRoomInput): Promise<Room> {
+  const res = await fetch('/api/rooms', {
+    method: 'POST',
+    headers: await buildAuthHeaders(),
+    body: JSON.stringify({
+      hostId: player.uid,
+      username: player.username,
+      avatar: player.avatar,
+      ...cfg,
+    }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Could not create multiplayer room.');
+  }
+  const data = (await res.json()) as { room: Room };
+  return data.room;
+}
+
+async function httpJoinRoomByCode(player: Player, code: string): Promise<Room> {
+  const res = await fetch('/api/rooms/join', {
+    method: 'POST',
+    headers: await buildAuthHeaders(),
+    body: JSON.stringify({
+      roomCode: code.trim().toUpperCase(),
+      uid: player.uid,
+      username: player.username,
+      avatar: player.avatar,
+    }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Room code not found or full.');
+  }
+  const data = (await res.json()) as { room: Room };
+  return data.room;
+}
+
 export class WebSocketMultiplayerTransport implements MultiplayerTransport {
   public mode: 'websocket' = 'websocket';
   private ws: WebSocket | null = null;
   private lastChatSentAt = 0;
 
-  public async isAvailable(): Promise<boolean> {
-    try {
-      const res = await fetch('/api/health', { method: 'GET' });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { websocket?: boolean };
-      return Boolean(data.websocket);
-    } catch {
-      return false;
-    }
-  }
-
-  public async listPublicRooms(): Promise<Room[]> {
-    const res = await fetch('/api/rooms', { headers: await buildAuthHeaders() });
-    if (!res.ok) throw new Error('Unable to load active rooms.');
-    const data = (await res.json()) as { rooms: Room[] };
-    return data.rooms ?? [];
-  }
-
-  public async createRoom(player: Player, cfg: CreateRoomInput): Promise<Room> {
-    const res = await fetch('/api/rooms', {
-      method: 'POST',
-      headers: await buildAuthHeaders(),
-      body: JSON.stringify({
-        hostId: player.uid,
-        username: player.username,
-        avatar: player.avatar,
-        ...cfg,
-      }),
-    });
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Could not create multiplayer room.');
-    }
-    const data = (await res.json()) as { room: Room };
-    return data.room;
-  }
-
-  public async joinRoomByCode(player: Player, code: string): Promise<Room> {
-    const res = await fetch('/api/rooms/join', {
-      method: 'POST',
-      headers: await buildAuthHeaders(),
-      body: JSON.stringify({
-        roomCode: code.trim().toUpperCase(),
-        uid: player.uid,
-        username: player.username,
-        avatar: player.avatar,
-      }),
-    });
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(err.error || 'Room code not found or full.');
-    }
-    const data = (await res.json()) as { room: Room };
-    return data.room;
-  }
+  public listPublicRooms = httpListPublicRooms;
+  public createRoom = httpCreateRoom;
+  public joinRoomByCode = httpJoinRoomByCode;
 
   private emitWs(payload: Record<string, unknown>): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -172,13 +165,123 @@ export class WebSocketMultiplayerTransport implements MultiplayerTransport {
   }
 }
 
+/**
+ * HTTP + Neon PostgreSQL Serverless Sync transport for Vercel deployments.
+ */
+export class ServerlessMultiplayerTransport implements MultiplayerTransport {
+  public mode: 'serverless' = 'serverless';
+  private lastChatSentAt = 0;
+  private activeCb: MultiplayerCallbacks | null = null;
+
+  public listPublicRooms = httpListPublicRooms;
+  public createRoom = httpCreateRoom;
+  public joinRoomByCode = httpJoinRoomByCode;
+
+  private async postAction(payload: Record<string, unknown>): Promise<void> {
+    const res = await fetch('/api/rooms/action', {
+      method: 'POST',
+      headers: await buildAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      room?: Room | null;
+      messages?: ChatMessage[];
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'Action failed.');
+    }
+    if (this.activeCb) {
+      if (data.room !== undefined) this.activeCb.onRoomUpdate(data.room);
+      if (data.messages) this.activeCb.onChatMessage(data.messages);
+    }
+  }
+
+  public async leaveRoom(roomId: string, uid: string): Promise<void> {
+    await this.postAction({ type: 'room:leave', roomId, uid }).catch(() => {});
+  }
+
+  public async setReady(roomId: string, uid: string, ready: boolean): Promise<void> {
+    await this.postAction({ type: 'room:ready', roomId, uid, ready });
+  }
+
+  public async startMatch(roomId: string, hostUid: string): Promise<void> {
+    await this.postAction({ type: 'room:start', roomId, uid: hostUid });
+  }
+
+  public async completeObjective(roomId: string, uid: string): Promise<void> {
+    await this.postAction({ type: 'match:objective', roomId, uid });
+  }
+
+  public async callDiscussion(roomId: string, uid: string, reason: string): Promise<void> {
+    await this.postAction({ type: 'match:report', roomId, uid, reason });
+  }
+
+  public async castVote(roomId: string, uid: string, targetUid: string): Promise<void> {
+    await this.postAction({ type: 'match:vote', roomId, uid, targetUid });
+  }
+
+  public async sendChat(roomId: string, player: Player, text: string): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastChatSentAt < 1200) {
+      throw new Error('Slow down — chat rate limit is 1 message per second.');
+    }
+    this.lastChatSentAt = now;
+    await this.postAction({
+      type: 'room:chat',
+      roomId,
+      uid: player.uid,
+      username: player.username,
+      text,
+    });
+  }
+
+  public subscribe(roomId: string, uid: string, cb: MultiplayerCallbacks): () => void {
+    this.activeCb = cb;
+    let active = true;
+
+    const poll = async () => {
+      if (!active) return;
+      try {
+        const res = await fetch(
+          `/api/rooms/state?roomId=${encodeURIComponent(roomId)}&uid=${encodeURIComponent(uid)}`,
+          { headers: await buildAuthHeaders() }
+        );
+        if (!active) return;
+        if (res.status === 404) {
+          cb.onRoomUpdate(null);
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { room?: Room; messages?: ChatMessage[] };
+          if (data.room) cb.onRoomUpdate(data.room);
+          if (data.messages) cb.onChatMessage(data.messages);
+        }
+      } catch {
+        // Ignore transient network hiccups during polling
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1500);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      if (this.activeCb === cb) this.activeCb = null;
+    };
+  }
+}
+
 class OfflineMultiplayerFallback implements MultiplayerTransport {
   public mode: 'unavailable' = 'unavailable';
   public async listPublicRooms(): Promise<Room[]> {
     return [];
   }
   public async createRoom(): Promise<Room> {
-    throw new Error('Online multiplayer requires a real-time WebSocket server connection. Single-player campaign remains fully playable.');
+    throw new Error(
+      'Online multiplayer requires a live server connection. Single-player campaign remains fully playable.'
+    );
   }
   public async joinRoomByCode(): Promise<Room> {
     throw new Error('Online multiplayer is unavailable offline.');
@@ -196,9 +299,15 @@ class OfflineMultiplayerFallback implements MultiplayerTransport {
 }
 
 export async function createMultiplayerTransport(): Promise<MultiplayerTransport> {
-  const wsTransport = new WebSocketMultiplayerTransport();
-  if (await wsTransport.isAvailable()) {
-    return wsTransport;
+  try {
+    const res = await fetch('/api/health', { method: 'GET' });
+    if (res.ok) {
+      const data = (await res.json()) as { ok?: boolean; websocket?: boolean };
+      if (data.websocket) return new WebSocketMultiplayerTransport();
+      if (data.ok) return new ServerlessMultiplayerTransport();
+    }
+  } catch {
+    // Offline fallback
   }
   return new OfflineMultiplayerFallback();
 }

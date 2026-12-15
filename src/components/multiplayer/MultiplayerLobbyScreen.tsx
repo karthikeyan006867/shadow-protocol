@@ -18,7 +18,7 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
   initialInviteCode,
 }) => {
   const transportRef = useRef<MultiplayerTransport | null>(null);
-  const [transportMode, setTransportMode] = useState<'websocket' | 'unavailable' | 'loading'>('loading');
+  const [transportMode, setTransportMode] = useState<'websocket' | 'serverless' | 'unavailable' | 'loading'>('loading');
   const [publicRooms, setPublicRooms] = useState<Room[]>([]);
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -351,7 +351,12 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">Multiplayer Lobby</h1>
           <p className="text-sm text-slate-400">
-            4–8 player social deception rooms · Transport: {transportMode === 'websocket' ? 'Real-Time WebSocket Server' : 'Offline / Serverless Mode'}
+            4–8 player social deception rooms · Transport:{' '}
+            {transportMode === 'websocket'
+              ? 'Real-Time WebSocket Server'
+              : transportMode === 'serverless'
+              ? 'Vercel Serverless Sync (Neon)'
+              : 'Offline Mode'}
           </p>
         </div>
         <button

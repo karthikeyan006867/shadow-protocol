@@ -52,15 +52,41 @@ export interface Gadget {
   rangeTiles: number;
 }
 
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
+export type ShadowQuality = 'off' | 'standard' | 'high' | 'ultra';
+export type ShadowSoftness = 'basic' | 'pcf' | 'soft';
+export type ToneMappingMode = 'aces' | 'agx' | 'neutral' | 'reinhard';
+export type ControlMode = 'auto' | 'desktop' | 'touch';
+export type TouchJoystickSize = 'compact' | 'standard' | 'large';
+
 export interface Settings {
   musicVolume: number;
   sfxVolume: number;
   muted: boolean;
-  graphicsQuality: 'low' | 'medium' | 'high';
+  graphicsQuality: GraphicsPreset;
+  renderScale: number;
+  antialias: boolean;
+  shadowQuality: ShadowQuality;
+  shadowSoftness: ShadowSoftness;
+  environmentReflections: boolean;
+  dynamicLighting: boolean;
+  translucentGlass: boolean;
+  volumetricFog: boolean;
+  anisotropicFiltering: 1 | 4 | 8 | 16;
+  particleFxDensity: 'low' | 'medium' | 'high';
+  toneMappingMode: ToneMappingMode;
+  ambientLightIntensity: number;
+  exposure: number;
+  fieldOfView: number;
+  fpsCap: 0 | 30 | 60;
+  showPerfOverlay: boolean;
   fullscreen: boolean;
   clickToMove: boolean;
   mouseSensitivity: number;
+  controlMode: ControlMode;
   mobileJoystickSide: 'left' | 'right';
+  touchJoystickSize: TouchJoystickSize;
+  hapticFeedback: boolean;
   themeAccent: 'cyan' | 'blue' | 'violet';
   reducedMotion: boolean;
 }
