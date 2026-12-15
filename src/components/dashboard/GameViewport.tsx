@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   ScanSearch,
   ShieldAlert,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { createPhaserMission, PhaserMissionController } from '../../game/createPhaserGame';
+import { createThreeMission, ThreeMissionController } from '../../game/createThreeMission';
+import { CameraPreset } from '../../game/three/ThreeMissionEngine';
 import { GADGETS } from '../../game/gadgets/gadgetCatalog';
 import {
   DifficultyLevel,
@@ -45,7 +50,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
   onAbortMission,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const controllerRef = useRef<PhaserMissionController | null>(null);
+  const controllerRef = useRef<ThreeMissionController | null>(null);
 
   const [gameState, setGameState] = useState<GameState>({
     missionId: mission.id,
@@ -71,16 +76,22 @@ export const GameViewport: React.FC<GameViewportProps> = ({
   });
 
   const [paused, setPaused] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('TACTICAL');
   const [activePuzzle, setActivePuzzle] = useState<PuzzleData | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [abortConfirmOpen, setAbortConfirmOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: string } | null>(null);
   const [restartKey, setRestartKey] = useState(0);
   const [showTouchControls, setShowTouchControls] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900 : false
+    typeof window !== 'undefined'
+      ? window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900
+      : false
   );
 
   const toastTimerRef = useRef<number | null>(null);
+  const onCompleteMissionRef = useRef(onCompleteMission);
+  onCompleteMissionRef.current = onCompleteMission;
 
   const showToast = (text: string, tone: 'info' | 'success' | 'warn' | 'danger' = 'info') => {
     setToast({ text, tone });
@@ -92,7 +103,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     const el = containerRef.current;
     if (!el) return;
 
-    const controller = createPhaserMission(el, {
+    const controller = createThreeMission(el, {
       mission,
       difficulty,
       suitColor: player.cosmeticSuit,
@@ -105,8 +116,9 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           setActivePuzzle(puz);
         },
         onToast: showToast,
+        onCameraPresetChange: (preset) => setCameraPreset(preset),
         onMissionEnd: (won, finalState) => {
-          window.setTimeout(() => onCompleteMission(won, finalState), 600);
+          window.setTimeout(() => onCompleteMissionRef.current(won, finalState), 600);
         },
       },
     });
@@ -117,11 +129,14 @@ export const GameViewport: React.FC<GameViewportProps> = ({
       controllerRef.current = null;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
-    // Re-launch scene only when mission, difficulty, or restartKey changes
   }, [mission.id, difficulty, restartKey]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'h' && !activePuzzle && !reportOpen) {
+        setDockCollapsed((prev) => !prev);
+        return;
+      }
       if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
         if (activePuzzle) {
           setActivePuzzle(null);
@@ -166,7 +181,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
   return (
     <div className="fixed inset-0 z-40 bg-[#070b12] flex flex-col overflow-hidden select-none">
       {/* Top Tactical HUD */}
-      <header className="h-14 shrink-0 border-b border-slate-800/80 bg-[#0a0f1a]/95 px-3 sm:px-5 flex items-center justify-between gap-4">
+      <header className="h-14 shrink-0 border-b border-slate-800/80 bg-[#0a0f1a] px-3 sm:px-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-xs font-mono-tabular text-cyan-400 shrink-0">{mission.code}</span>
           <h1 className="text-sm font-semibold text-white truncate">{mission.title}</h1>
@@ -228,34 +243,39 @@ export const GameViewport: React.FC<GameViewportProps> = ({
         </div>
       </header>
 
-      {/* Main Game Canvas Area */}
+      {/* Main 3D WebGL Viewport */}
       <div className="relative flex-1 overflow-hidden">
         <div ref={containerRef} className="w-full h-full" />
 
-        {/* Left Objective Tracker */}
-        <aside className="pointer-events-none absolute top-3 left-3 max-w-[260px] sm:max-w-[300px] bg-[#0a0f1a]/85 backdrop-blur-sm border border-slate-800/90 rounded-xl p-3 space-y-2">
-          <p className="text-[11px] font-semibold text-cyan-400 tracking-wide">Objectives</p>
-          <ul className="space-y-1.5">
-            {gameState.objectives.map((obj) => (
-              <li key={obj.id} className="flex items-start gap-2 text-xs">
-                {obj.completed ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                ) : (
-                  <Circle className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-                )}
-                <div className={obj.completed ? 'text-slate-500 line-through' : 'text-slate-200'}>
-                  <span>{obj.title}</span>
-                  {(obj.requiredCount ?? 1) > 1 && (
-                    <span className="ml-1.5 font-mono-tabular text-cyan-400">
-                      ({obj.currentCount}/{obj.requiredCount})
-                    </span>
+        {/* Top-Left Compact Objective Tracker (hidden in Zen mode via H) */}
+        {!dockCollapsed && (
+          <aside className="pointer-events-none absolute top-3 left-3 max-w-[250px] sm:max-w-[285px] bg-[#0a0f1a]/92 border border-slate-800/90 rounded-xl p-3 space-y-2 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold text-cyan-400 tracking-wide">Objectives</p>
+              <span className="text-[10px] text-slate-400">RMB / Q·R Orbit · Wheel Zoom</span>
+            </div>
+            <ul className="space-y-1.5">
+              {gameState.objectives.map((obj) => (
+                <li key={obj.id} className="flex items-start gap-2 text-xs">
+                  {obj.completed ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Circle className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
                   )}
-                  {!obj.primary && <span className="ml-1 text-[10px] text-violet-300">(Bonus)</span>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </aside>
+                  <div className={obj.completed ? 'text-slate-500 line-through' : 'text-slate-200'}>
+                    <span>{obj.title}</span>
+                    {(obj.requiredCount ?? 1) > 1 && (
+                      <span className="ml-1.5 font-mono-tabular text-cyan-400">
+                        ({obj.currentCount}/{obj.requiredCount})
+                      </span>
+                    )}
+                    {!obj.primary && <span className="ml-1 text-[10px] text-violet-300">(Bonus)</span>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        )}
 
         {/* Toast Notification */}
         {toast && (
@@ -285,45 +305,103 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           </div>
         )}
 
-        {/* Bottom Gadget Hotbar */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0a0f1a]/90 border border-slate-800 backdrop-blur-md max-w-[96vw] overflow-x-auto">
-          {GADGETS.map((g) => {
-            const cd = Math.ceil(gameState.gadgetCooldowns[g.id] ?? 0);
-            const activeRem = gameState.activeGadgets[g.id];
-            return (
-              <button
-                key={g.id}
-                disabled={cd > 0}
-                onClick={() => controllerRef.current?.triggerGadget(g.id as GadgetId)}
-                title={g.description}
-                className={`px-3 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-                  activeRem
-                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                    : cd > 0
-                    ? 'bg-slate-900/80 border-slate-800 text-slate-500 cursor-not-allowed'
-                    : 'bg-[#131b2c] border-slate-700 hover:border-cyan-400 text-slate-100'
-                }`}
-              >
-                <span className="font-mono-tabular text-cyan-400">[{g.hotkey}]</span>
-                <span>{g.name}</span>
-                {cd > 0 && <span className="font-mono-tabular text-amber-400">{cd}s</span>}
-              </button>
-            );
-          })}
+        {/* Collapsible Unified Bottom Control Dock */}
+        <div
+          className={`absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center transition-transform duration-300 max-w-[96vw] z-10 ${
+            dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playClick();
+              setDockCollapsed((prev) => !prev);
+            }}
+            className="px-3 py-1 rounded-t-lg bg-[#0a0f1a]/95 border border-b-0 border-slate-800 text-[11px] font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5"
+          >
+            {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {dockCollapsed ? 'Show Controls (H)' : 'Hide Controls (H)'}
+          </button>
 
-          {mission.hasSocialDeception && (
-            <button
-              onClick={() => {
-                audioEngine.playClick();
-                controllerRef.current?.setPaused(true);
-                setReportOpen(true);
-              }}
-              className="px-3 py-2 rounded-lg bg-violet-600/25 border border-violet-400/60 hover:bg-violet-600/40 text-xs font-semibold text-violet-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <ScanSearch className="w-3.5 h-3.5" />
-              Report Decoy
-            </button>
-          )}
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0a0f1a]/95 border border-slate-800 max-w-[96vw] overflow-x-auto shadow-2xl">
+            {/* 3D Camera Presets & Orbit Controls */}
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-800 shrink-0">
+              <Camera className="w-3.5 h-3.5 text-cyan-400 mr-0.5" />
+              {(['TACTICAL', 'CLOSE', 'DRONE'] as CameraPreset[]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playClick();
+                    setCameraPreset(preset);
+                    controllerRef.current?.setCameraPreset(preset);
+                  }}
+                  className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    cameraPreset === preset
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-[#131b2c] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {preset === 'TACTICAL' ? 'Tactical' : preset === 'CLOSE' ? 'Close' : 'Drone'}
+                </button>
+              ))}
+              <button
+                type="button"
+                title="Rotate Left (Q)"
+                onClick={() => controllerRef.current?.rotateCameraYaw(0.45)}
+                className="p-1.5 rounded-md bg-[#131b2c] text-slate-300 hover:text-white"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Rotate Right (R)"
+                onClick={() => controllerRef.current?.rotateCameraYaw(-0.45)}
+                className="p-1.5 rounded-md bg-[#131b2c] text-slate-300 hover:text-white"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Tactical Gadgets */}
+            {GADGETS.map((g) => {
+              const cd = Math.ceil(gameState.gadgetCooldowns[g.id] ?? 0);
+              const activeRem = gameState.activeGadgets[g.id];
+              return (
+                <button
+                  key={g.id}
+                  disabled={cd > 0}
+                  onClick={() => controllerRef.current?.triggerGadget(g.id as GadgetId)}
+                  title={g.description}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    activeRem
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : cd > 0
+                      ? 'bg-slate-900/90 border-slate-800 text-slate-500 cursor-not-allowed'
+                      : 'bg-[#131b2c] border-slate-700 hover:border-cyan-400 text-slate-100'
+                  }`}
+                >
+                  <span className="font-mono-tabular text-cyan-400">[{g.hotkey}]</span>
+                  <span>{g.name}</span>
+                  {cd > 0 && <span className="font-mono-tabular text-amber-400">{cd}s</span>}
+                </button>
+              );
+            })}
+
+            {mission.hasSocialDeception && (
+              <button
+                onClick={() => {
+                  audioEngine.playClick();
+                  controllerRef.current?.setPaused(true);
+                  setReportOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-violet-600/25 border border-violet-400/60 hover:bg-violet-600/40 text-xs font-semibold text-violet-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                Report Decoy
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -343,7 +421,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 
       {/* Social Deception Accusation / Clues Modal */}
       {reportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="max-w-lg w-full bg-[#0e1422] border border-violet-500/40 rounded-xl p-6 space-y-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -370,7 +448,10 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               ) : (
                 <ul className="space-y-1.5 max-h-40 overflow-y-auto">
                   {gameState.discoveredClues.map((c, idx) => (
-                    <li key={idx} className="text-xs text-slate-200 p-2.5 rounded-lg bg-[#080c14] border border-slate-800">
+                    <li
+                      key={idx}
+                      className="text-xs text-slate-200 p-2.5 rounded-lg bg-[#080c14] border border-slate-800"
+                    >
                       {c}
                     </li>
                   ))}
@@ -408,7 +489,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 
       {/* Pause Menu Overlay */}
       {paused && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="max-w-sm w-full bg-[#0e1422] border border-slate-700 rounded-2xl p-6 space-y-5 shadow-2xl">
             <div>
               <p className="text-xs text-cyan-400 font-medium">{mission.code} · Paused</p>
@@ -437,7 +518,11 @@ export const GameViewport: React.FC<GameViewportProps> = ({
                 }}
                 className="w-full py-2.5 px-4 rounded-lg bg-[#131b2c] border border-slate-700 text-sm font-medium text-slate-200 inline-flex items-center justify-center gap-2"
               >
-                {player.settings.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {player.settings.muted ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
                 {player.settings.muted ? 'Unmute Audio' : 'Mute Audio'}
               </button>
               <button

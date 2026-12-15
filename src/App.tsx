@@ -188,7 +188,7 @@ const AppContent: React.FC<AppContentProps> = ({
     return <LoadingScreen />;
   }
 
-  // Fullscreen Phaser Game Viewport (Screen 8 & 9)
+  // Fullscreen Three.js 3D Game Viewport (Screen 8 & 9)
   if (screen === 'game' && player) {
     return (
       <GameViewport

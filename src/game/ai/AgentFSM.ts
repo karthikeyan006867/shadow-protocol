@@ -115,7 +115,7 @@ export function stepAgentFSM(
       const wp = path[agent.patrolIndex % path.length];
       const tx = (wp.x + 0.5) * tileSize;
       const ty = (wp.y + 0.5) * tileSize;
-      const arrived = moveTowards(agent, tx, ty, moveSpeed * dt, canMoveTo);
+      const arrived = moveTowards(agent, tx, ty, moveSpeed * dt, tileSize, canMoveTo);
       if (arrived) {
         agent.state = 'OBSERVE';
         agent.stateTimer = difficulty === 'EASY' ? 1.4 : difficulty === 'HARD' ? 0.65 : 1.0;
@@ -138,7 +138,7 @@ export function stepAgentFSM(
         break;
       }
       const chaseSpeed = agent.state === 'FOLLOW' ? moveSpeed * 1.24 : moveSpeed * 1.08;
-      const arrived = moveTowards(agent, agent.investigateTarget.x, agent.investigateTarget.y, chaseSpeed * dt, canMoveTo);
+      const arrived = moveTowards(agent, agent.investigateTarget.x, agent.investigateTarget.y, chaseSpeed * dt, tileSize, canMoveTo);
       agent.stateTimer -= dt;
       if (arrived) {
         agent.angleRad += 1.4 * dt;
@@ -154,7 +154,7 @@ export function stepAgentFSM(
       const wp = path[agent.patrolIndex % Math.max(1, path.length)] ?? { x: agent.def.x, y: agent.def.y };
       const tx = (wp.x + 0.5) * tileSize;
       const ty = (wp.y + 0.5) * tileSize;
-      const arrived = moveTowards(agent, tx, ty, moveSpeed * dt, canMoveTo);
+      const arrived = moveTowards(agent, tx, ty, moveSpeed * dt, tileSize, canMoveTo);
       if (arrived) {
         agent.state = 'PATROL';
       }
@@ -204,7 +204,7 @@ function stepResearcherFSM(
     const wp = path[agent.patrolIndex % path.length];
     const tx = (wp.x + 0.5) * tileSize;
     const ty = (wp.y + 0.5) * tileSize;
-    const arrived = moveTowards(agent, tx, ty, speed * dt, canMoveTo);
+    const arrived = moveTowards(agent, tx, ty, speed * dt, tileSize, canMoveTo);
     if (arrived) {
       agent.patrolIndex = (agent.patrolIndex + 1) % path.length;
     }
@@ -216,12 +216,13 @@ function moveTowards(
   tx: number,
   ty: number,
   maxStep: number,
+  tileSize: number,
   canMoveTo: (nx: number, ny: number) => boolean
 ): boolean {
   const dx = tx - agent.x;
   const dy = ty - agent.y;
   const dist = Math.hypot(dx, dy);
-  if (dist <= Math.max(4, maxStep)) {
+  if (dist <= Math.max(tileSize * 0.08, maxStep)) {
     agent.x = tx;
     agent.y = ty;
     return true;

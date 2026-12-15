@@ -2,7 +2,7 @@
 
 > *Trust No Signal. Question Every Move.*
 
-A tactical stealth, social deception, and logic infiltration browser game built with **React**, **TypeScript**, **Phaser**, **Tailwind CSS**, **Clerk Authentication**, and **Neon PostgreSQL**.
+A full 3D tactical stealth, social deception, and logic infiltration browser game built with **React**, **TypeScript**, **Three.js**, **Tailwind CSS**, **Clerk Authentication**, and **Neon PostgreSQL**.
 
 ## Features
 
