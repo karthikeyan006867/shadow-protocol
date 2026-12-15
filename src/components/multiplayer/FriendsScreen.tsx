@@ -27,7 +27,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({ player, onJoinRoom
     if (player.isGuest) return;
     setLoading(true);
     try {
-      const list = await fetchFriendships(player.uid);
+      const list = await fetchFriendships();
       setRelations(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load friends.');
@@ -45,7 +45,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({ player, onJoinRoom
     audioEngine.playClick();
     setError('');
     try {
-      await sendFriendRequest(player, targetUid, targetName);
+      await sendFriendRequest(targetUid, targetName);
       setTargetUid('');
       setTargetName('');
       await load();
@@ -81,7 +81,7 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({ player, onJoinRoom
 
       {player.isGuest ? (
         <div className="bg-[#0e1422] border border-slate-800 rounded-2xl p-6 text-sm text-slate-300">
-          Friends & persistent invitations require a signed-in Firebase account. Sign in from the top bar while keeping all single-player campaign progress intact.
+          Friends & persistent invitations require a signed-in Clerk account. Sign in from the top bar while keeping all single-player campaign progress intact.
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">

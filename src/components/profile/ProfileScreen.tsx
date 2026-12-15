@@ -25,7 +25,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ player, onSaveProf
   useEffect(() => {
     if (player.isGuest) return;
     setLoadingHistory(true);
-    fetchMatchHistory(player.uid)
+    fetchMatchHistory()
       .then((rows) => setHistory(rows))
       .catch(() => setHistory([]))
       .finally(() => setLoadingHistory(false));

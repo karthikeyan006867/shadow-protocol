@@ -25,7 +25,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings, onUpda
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">System Settings</h1>
         <p className="text-sm text-slate-400">
-          Preferences save locally immediately and sync to your Firebase profile when signed in.
+          Preferences save locally immediately and sync to your account profile when signed in.
         </p>
       </div>
 

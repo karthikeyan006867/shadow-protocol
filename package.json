@@ -12,15 +12,16 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@clerk/backend": "^3.39.0",
+    "@clerk/clerk-react": "^5.61.12",
     "@google/genai": "^2.4.0",
+    "@neondatabase/serverless": "^1.2.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "eslint": "^10.17.0",
     "express": "^4.21.2",
-    "firebase": "^13.5.1",
     "jose": "^6.3.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",

@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { DocumentSnapshot } from 'firebase/firestore';
 import { ChevronLeft, ChevronRight, Trophy } from 'lucide-react';
 import { fetchLeaderboardPage } from '../../services/database/profileService';
 import { AVATAR_ASSETS } from '../../services/storage/localProgress';
@@ -18,10 +17,9 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pageIndex, setPageIndex] = useState(0);
-  const [cursorHistory, setCursorHistory] = useState<Array<DocumentSnapshot | null>>([null]);
-  const [nextCursor, setNextCursor] = useState<DocumentSnapshot | null>(null);
+  const [hasMore, setHasMore] = useState(false);
 
-  const loadPage = async (targetTab: LeaderboardTab, pageIdx: number, cursor: DocumentSnapshot | null) => {
+  const loadPage = async (targetTab: LeaderboardTab, pageIdx: number) => {
     setLoading(true);
     setError('');
     if (player.isGuest) {
@@ -37,16 +35,17 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
           wins: player.wins,
         },
       ]);
-      setNextCursor(null);
+      setHasMore(false);
+      setPageIndex(0);
       setLoading(false);
       return;
     }
 
     try {
       const mode = targetTab === 'friends' ? 'global' : targetTab;
-      const res = await fetchLeaderboardPage(mode, 10, cursor);
+      const res = await fetchLeaderboardPage(mode, pageIdx, 10);
       setEntries(res.entries);
-      setNextCursor(res.lastDoc);
+      setHasMore(res.hasMore);
       setPageIndex(pageIdx);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to query leaderboard.');
@@ -56,23 +55,19 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
   };
 
   useEffect(() => {
-    setCursorHistory([null]);
-    void loadPage(tab, 0, null);
+    void loadPage(tab, 0);
   }, [tab, player.isGuest]);
 
   const handleNext = () => {
-    if (!nextCursor) return;
+    if (!hasMore) return;
     audioEngine.playClick();
-    const updated = [...cursorHistory, nextCursor];
-    setCursorHistory(updated);
-    void loadPage(tab, pageIndex + 1, nextCursor);
+    void loadPage(tab, pageIndex + 1);
   };
 
   const handlePrev = () => {
     if (pageIndex <= 0) return;
     audioEngine.playClick();
-    const prevCursor = cursorHistory[pageIndex - 1] ?? null;
-    void loadPage(tab, pageIndex - 1, prevCursor);
+    void loadPage(tab, pageIndex - 1);
   };
 
   return (
@@ -84,7 +79,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
             Operative Leaderboards
           </h1>
           <p className="text-sm text-slate-400">
-            Paginated network rankings · {player.isGuest ? 'Showing local guest ranking' : 'Live Firestore records'}
+            Paginated network rankings · {player.isGuest ? 'Showing local guest ranking' : 'Live server rankings'}
           </p>
         </div>
 
@@ -191,7 +186,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
               Prev
             </button>
             <button
-              disabled={!nextCursor || entries.length < 10}
+              disabled={!hasMore || entries.length < 10}
               onClick={handleNext}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-700 disabled:opacity-40 text-slate-200"
             >

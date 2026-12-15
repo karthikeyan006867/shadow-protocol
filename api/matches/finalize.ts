@@ -1,54 +1,49 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { extractBearerHeader, verifyClerkBearer } from '../../lib/serverAuth.js';
+import { saveFinalizedMatch } from '../../lib/serverDb.js';
 
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com')
-);
-
-interface Req {
+interface ApiReq {
   method?: string;
-  headers: Record<string, string | undefined>;
+  headers: Record<string, string | string[] | undefined>;
   body?: Record<string, unknown>;
 }
 
-interface Res {
-  status: (code: number) => Res;
+interface ApiRes {
+  status: (code: number) => ApiRes;
   json: (data: unknown) => void;
 }
 
-export default async function handler(req: Req, res: Res) {
+export default async function handler(req: ApiReq, res: ApiRes) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication token required.' });
+  const uid = await verifyClerkBearer(extractBearerHeader(req.headers));
+  if (!uid) {
+    res.status(401).json({ error: 'Valid Clerk authentication token required.' });
     return;
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0887538719';
   try {
-    const token = authHeader.slice(7).trim();
-    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${projectId}`,
-      audience: projectId,
-    });
-    const uid = payload.sub;
     const body = req.body ?? {};
-    const duration = Math.max(1, Math.min(7200, Number(body.durationSec ?? 60)));
+    const duration = Math.max(1, Math.min(7200, Math.round(Number(body.durationSec ?? 60))));
     const winner = body.winner === 'DECOY' ? 'DECOY' : 'OPERATIVE';
+    const roomId = typeof body.roomId === 'string' ? body.roomId.slice(0, 64) : 'multiplayer';
     const verifiedXp = winner === 'OPERATIVE' ? 180 : 120;
+
+    const saved = await saveFinalizedMatch(uid, roomId, winner, duration);
 
     res.status(200).json({
       verified: true,
+      matchId: saved.id,
       uid,
       winner,
       duration,
       verifiedXp,
-      validatedAt: new Date().toISOString(),
+      validatedAt: saved.completedAt,
     });
-  } catch {
-    res.status(403).json({ error: 'Invalid Firebase ID token.' });
+  } catch (err) {
+    console.error('Match finalize error:', err);
+    res.status(500).json({ error: 'Failed to finalize match.' });
   }
 }

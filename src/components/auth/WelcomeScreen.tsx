@@ -115,7 +115,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
           <Lock className="w-5 h-5 text-emerald-400" />
           <h2 className="text-base font-semibold text-white">Cloud & Local Sync</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Play immediately as a Guest offline, or link a Firebase account for cross-device progress
+            Play immediately as a Guest offline, or link a Clerk account for cross-device progress
             and global leaderboards.
           </p>
         </div>

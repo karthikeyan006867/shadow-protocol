@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useAuth, useClerk, useUser } from '@clerk/clerk-react';
 import { AppShell } from './components/common/AppShell';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { AuthScreen } from './components/auth/AuthScreen';
@@ -16,13 +16,12 @@ import { FriendsScreen } from './components/multiplayer/FriendsScreen';
 import { MultiplayerLobbyScreen } from './components/multiplayer/MultiplayerLobbyScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
 import { CAMPAIGN_MISSIONS } from './game/maps/campaignMissions';
-import { logoutFirebaseUser } from './services/authentication/authService';
+import { registerClerkTokenGetter } from './services/authentication/clerkSession';
 import {
-  loadOrCreateUserProfile,
+  loadOrCreateClerkProfile,
   recordMissionOutcome,
   updateProfileSettingsAndAppearance,
 } from './services/database/profileService';
-import { auth } from './services/firebase/config';
 import {
   clearGuestProfile,
   createDefaultGuestProfile,
@@ -42,10 +41,29 @@ import {
 } from './types/game';
 import { audioEngine } from './utils/audio';
 
-export default function App() {
-  const [screen, setScreen] = useState<ScreenId>('loading');
-  const [authReady, setAuthReady] = useState(false);
-  const [player, setPlayer] = useState<Player | null>(null);
+interface AppProps {
+  clerkEnabled: boolean;
+}
+
+interface AppContentProps {
+  clerkEnabled: boolean;
+  authReady: boolean;
+  player: Player | null;
+  setPlayer: React.Dispatch<React.SetStateAction<Player | null>>;
+  screen: ScreenId;
+  setScreen: React.Dispatch<React.SetStateAction<ScreenId>>;
+  onSignOutClerk?: () => Promise<void>;
+}
+
+const AppContent: React.FC<AppContentProps> = ({
+  clerkEnabled,
+  authReady,
+  player,
+  setPlayer,
+  screen,
+  setScreen,
+  onSignOutClerk,
+}) => {
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [selectedMission, setSelectedMission] = useState<Mission>(CAMPAIGN_MISSIONS[0]);
   const [missionResult, setMissionResult] = useState<MissionResult | null>(null);
@@ -67,56 +85,19 @@ export default function App() {
     }
   }, [player?.settings]);
 
-  // Auth readiness gate
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      try {
-        if (fbUser) {
-          const loaded = await loadOrCreateUserProfile(fbUser);
-          setPlayer(loaded);
-          setScreen((prev) => (prev === 'loading' || prev === 'welcome' || prev === 'auth' ? 'menu' : prev));
-        } else {
-          const guest = loadGuestProfile();
-          if (guest) {
-            setPlayer(guest);
-            setScreen((prev) => (prev === 'loading' ? 'menu' : prev));
-          } else {
-            setPlayer(null);
-            setScreen((prev) => (prev === 'loading' ? 'welcome' : prev));
-          }
-        }
-      } catch (err) {
-        console.error('Auth initialization fallback to guest:', err);
-        const guest = loadGuestProfile();
-        setPlayer(guest);
-        setScreen(guest ? 'menu' : 'welcome');
-      } finally {
-        setAuthReady(true);
-      }
-    });
-    return unsub;
-  }, []);
-
   const handlePlayAsGuest = (callsign?: string) => {
     const existing = loadGuestProfile();
-    const guest = existing ?? createDefaultGuestProfile(callsign);
+    const guest =
+      existing && !callsign?.trim() ? existing : createDefaultGuestProfile(callsign);
     saveGuestProfile(guest);
     setPlayer(guest);
     setScreen('menu');
   };
 
-  const handleAuthenticated = async (preferredUsername?: string) => {
-    const fbUser = auth.currentUser;
-    if (!fbUser) return;
-    const loaded = await loadOrCreateUserProfile(fbUser, preferredUsername);
-    setPlayer(loaded);
-    setScreen('menu');
-  };
-
   const handleLogoutConfirm = async () => {
     setLogoutConfirmOpen(false);
-    if (player && !player.isGuest) {
-      await logoutFirebaseUser();
+    if (player && !player.isGuest && onSignOutClerk) {
+      await onSignOutClerk();
     } else {
       clearGuestProfile();
     }
@@ -244,7 +225,7 @@ export default function App() {
 
       {screen === 'auth' && (
         <AuthScreen
-          onAuthenticated={handleAuthenticated}
+          clerkEnabled={clerkEnabled}
           onContinueGuest={(callsign) => handlePlayAsGuest(callsign)}
           onBack={() => setScreen(player ? 'menu' : 'welcome')}
         />
@@ -333,4 +314,115 @@ export default function App() {
       />
     </AppShell>
   );
+};
+
+const AppWithClerk: React.FC = () => {
+  const { isLoaded, user } = useUser();
+  const { getToken } = useAuth();
+  const { signOut } = useClerk();
+  const [screen, setScreen] = useState<ScreenId>('loading');
+  const [authReady, setAuthReady] = useState(false);
+  const [player, setPlayer] = useState<Player | null>(null);
+
+  useEffect(() => {
+    registerClerkTokenGetter(() => getToken());
+    return () => registerClerkTokenGetter(null);
+  }, [getToken]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    let active = true;
+
+    const syncSession = async () => {
+      try {
+        if (user) {
+          const loaded = await loadOrCreateClerkProfile({
+            id: user.id,
+            username: user.username,
+            firstName: user.firstName,
+            fullName: user.fullName,
+            primaryEmailAddress: user.primaryEmailAddress,
+          });
+          if (!active) return;
+          setPlayer(loaded);
+          setScreen((prev) =>
+            prev === 'loading' || prev === 'welcome' || prev === 'auth' ? 'menu' : prev
+          );
+        } else {
+          const guest = loadGuestProfile();
+          if (!active) return;
+          if (guest) {
+            setPlayer(guest);
+            setScreen((prev) => (prev === 'loading' ? 'menu' : prev));
+          } else {
+            setPlayer(null);
+            setScreen((prev) => (prev === 'loading' ? 'welcome' : prev));
+          }
+        }
+      } catch (err) {
+        console.error('Clerk session sync fallback to guest:', err);
+        if (!active) return;
+        const guest = loadGuestProfile();
+        setPlayer(guest);
+        setScreen(guest ? 'menu' : 'welcome');
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    };
+
+    void syncSession();
+    return () => {
+      active = false;
+    };
+  }, [isLoaded, user]);
+
+  const handleClerkSignOut = useCallback(async () => {
+    await signOut();
+  }, [signOut]);
+
+  return (
+    <AppContent
+      clerkEnabled={true}
+      authReady={authReady}
+      player={player}
+      setPlayer={setPlayer}
+      screen={screen}
+      setScreen={setScreen}
+      onSignOutClerk={handleClerkSignOut}
+    />
+  );
+};
+
+const AppWithoutClerk: React.FC = () => {
+  const [screen, setScreen] = useState<ScreenId>('loading');
+  const [authReady, setAuthReady] = useState(false);
+  const [player, setPlayer] = useState<Player | null>(null);
+
+  useEffect(() => {
+    registerClerkTokenGetter(null);
+    const guest = loadGuestProfile();
+    if (guest) {
+      setPlayer(guest);
+      setScreen('menu');
+    } else {
+      setPlayer(null);
+      setScreen('welcome');
+    }
+    setAuthReady(true);
+  }, []);
+
+  return (
+    <AppContent
+      clerkEnabled={false}
+      authReady={authReady}
+      player={player}
+      setPlayer={setPlayer}
+      screen={screen}
+      setScreen={setScreen}
+    />
+  );
+};
+
+export default function App({ clerkEnabled = false }: AppProps) {
+  return clerkEnabled ? <AppWithClerk /> : <AppWithoutClerk />;
 }
