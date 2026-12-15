@@ -226,6 +226,12 @@ const AppContent: React.FC<AppContentProps> = ({
       {screen === 'auth' && (
         <AuthScreen
           clerkEnabled={clerkEnabled}
+          initialMode={
+            window.location.pathname.includes('sign-up') || window.location.hash.includes('sign-up')
+              ? 'register'
+              : 'login'
+          }
+          hasActiveGuest={Boolean(player?.isGuest)}
           onContinueGuest={(callsign) => handlePlayAsGuest(callsign)}
           onBack={() => setScreen(player ? 'menu' : 'welcome')}
         />
@@ -276,7 +282,11 @@ const AppContent: React.FC<AppContentProps> = ({
       )}
 
       {screen === 'profile' && player && (
-        <ProfileScreen player={player} onSaveProfile={handleSaveProfile} />
+        <ProfileScreen
+          player={player}
+          onSaveProfile={handleSaveProfile}
+          onOpenLogin={() => setScreen('auth')}
+        />
       )}
 
       {screen === 'multiplayer' && player && (
@@ -286,6 +296,7 @@ const AppContent: React.FC<AppContentProps> = ({
       {screen === 'friends' && player && (
         <FriendsScreen
           player={player}
+          onOpenLogin={() => setScreen('auth')}
           onJoinRoomCode={(code) => {
             setInviteRoomCode(code);
             setScreen('multiplayer');
@@ -349,6 +360,18 @@ const AppWithClerk: React.FC = () => {
             prev === 'loading' || prev === 'welcome' || prev === 'auth' ? 'menu' : prev
           );
         } else {
+          const wantsAuthRoute =
+            /^\/(login|sign-in|sign-up)/i.test(window.location.pathname) ||
+            /#\/?(sign-in|sign-up)/i.test(window.location.hash);
+
+          if (wantsAuthRoute) {
+            const guest = loadGuestProfile();
+            if (!active) return;
+            setPlayer(guest);
+            setScreen('auth');
+            return;
+          }
+
           const guest = loadGuestProfile();
           if (!active) return;
           if (guest) {
@@ -356,7 +379,7 @@ const AppWithClerk: React.FC = () => {
             setScreen((prev) => (prev === 'loading' ? 'menu' : prev));
           } else {
             setPlayer(null);
-            setScreen((prev) => (prev === 'loading' ? 'welcome' : prev));
+            setScreen((prev) => (prev === 'loading' ? 'auth' : prev));
           }
         }
       } catch (err) {

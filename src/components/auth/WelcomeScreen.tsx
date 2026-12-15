@@ -40,17 +40,17 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
-              onClick={handleGuest}
+              onClick={handleAuth}
               className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Play as Guest
+              Sign In with Clerk
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
-              onClick={handleAuth}
+              onClick={handleGuest}
               className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#0e1422] border border-slate-700 hover:border-cyan-500/50 text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
-              Sign In or Register
+              Play as Guest (Offline)
             </button>
           </div>
 

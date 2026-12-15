@@ -9,9 +9,14 @@ import { audioEngine } from '../../utils/audio';
 interface ProfileScreenProps {
   player: Player;
   onSaveProfile: (updates: Partial<Pick<Player, 'username' | 'avatar' | 'cosmeticSuit'>>) => Promise<void>;
+  onOpenLogin?: () => void;
 }
 
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({ player, onSaveProfile }) => {
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({
+  player,
+  onSaveProfile,
+  onOpenLogin,
+}) => {
   const [username, setUsername] = useState(player.username);
   const [avatar, setAvatar] = useState<AvatarId>(player.avatar);
   const [suit, setSuit] = useState<CosmeticSuitId>(player.cosmeticSuit);
@@ -246,9 +251,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ player, onSaveProf
           <div className="bg-[#0e1422] border border-slate-800 rounded-2xl p-6 space-y-4">
             <h2 className="text-lg font-semibold text-white">Recent Operations</h2>
             {player.isGuest ? (
-              <p className="text-sm text-slate-400">
-                Sign in with an account to archive match history across sessions.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-slate-400">
+                  Sign in with Clerk to archive match history and sync progress across devices.
+                </p>
+                {onOpenLogin && (
+                  <button
+                    onClick={() => {
+                      audioEngine.playClick();
+                      onOpenLogin();
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                  >
+                    Sign In
+                  </button>
+                )}
+              </div>
             ) : loadingHistory ? (
               <p className="text-sm text-slate-400">Loading match history...</p>
             ) : history.length === 0 ? (

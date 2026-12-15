@@ -130,12 +130,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             >
               View Profile
             </button>
-            <button
-              onClick={onLogoutRequest}
-              className="py-2 px-3 rounded-lg border border-slate-800 hover:border-rose-500/40 text-xs font-medium text-slate-300 hover:text-rose-300 transition-colors"
-            >
-              {player.isGuest ? 'Switch Account' : 'Logout'}
-            </button>
+            {player.isGuest ? (
+              <button
+                onClick={() => go('auth')}
+                className="py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition-colors"
+              >
+                Sign In with Clerk
+              </button>
+            ) : (
+              <button
+                onClick={onLogoutRequest}
+                className="py-2 px-3 rounded-lg border border-slate-800 hover:border-rose-500/40 text-xs font-medium text-slate-300 hover:text-rose-300 transition-colors"
+              >
+                Logout
+              </button>
+            )}
           </div>
         </div>
       </section>

@@ -89,6 +89,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <span aria-hidden="true" className="text-slate-600">·</span>
                   <span className="text-cyan-400 font-mono-tabular">Lv.{player.level}</span>
                 </button>
+                {player.isGuest && (
+                  <button
+                    onClick={() => handleNav('auth')}
+                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Sign In
+                  </button>
+                )}
                 <button
                   onClick={() => handleNav('settings')}
                   className="hidden sm:inline-flex px-3 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -143,15 +151,24 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 Settings
               </button>
-              <button
-                onClick={() => {
-                  setMobileOpen(false);
-                  onLogoutRequest();
-                }}
-                className="px-3 py-2 rounded-lg bg-rose-950/50 text-xs font-medium text-rose-300"
-              >
-                Logout
-              </button>
+              {player.isGuest ? (
+                <button
+                  onClick={() => handleNav('auth')}
+                  className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white"
+                >
+                  Sign In
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogoutRequest();
+                  }}
+                  className="px-3 py-2 rounded-lg bg-rose-950/50 text-xs font-medium text-rose-300"
+                >
+                  Logout
+                </button>
+              )}
             </div>
           </div>
         )}

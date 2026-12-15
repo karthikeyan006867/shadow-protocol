@@ -7,8 +7,26 @@ import { defineConfig } from 'vite';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
+function resolvePublicClerkKey(): string {
+  const candidates = [
+    process.env.VITE_CLERK_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    process.env.CLERK_PUBLISHABLE_KEY,
+  ];
+  for (const val of candidates) {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed.startsWith('pk_')) return trimmed;
+  }
+  return '';
+}
+
 export default defineConfig(() => {
+  const clerkPubKey = resolvePublicClerkKey();
   return {
+    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
+    define: {
+      __CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPubKey),
+    },
     plugins: [
       react(),
       tailwindcss(),

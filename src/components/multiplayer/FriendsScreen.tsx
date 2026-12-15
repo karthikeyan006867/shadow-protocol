@@ -11,10 +11,15 @@ import { audioEngine } from '../../utils/audio';
 
 interface FriendsScreenProps {
   player: Player;
+  onOpenLogin?: () => void;
   onJoinRoomCode: (code: string) => void;
 }
 
-export const FriendsScreen: React.FC<FriendsScreenProps> = ({ player, onJoinRoomCode }) => {
+export const FriendsScreen: React.FC<FriendsScreenProps> = ({
+  player,
+  onOpenLogin,
+  onJoinRoomCode,
+}) => {
   const [relations, setRelations] = useState<FriendRelation[]>([]);
   const [targetUid, setTargetUid] = useState('');
   const [targetName, setTargetName] = useState('');
@@ -80,8 +85,22 @@ export const FriendsScreen: React.FC<FriendsScreenProps> = ({ player, onJoinRoom
       </div>
 
       {player.isGuest ? (
-        <div className="bg-[#0e1422] border border-slate-800 rounded-2xl p-6 text-sm text-slate-300">
-          Friends & persistent invitations require a signed-in Clerk account. Sign in from the top bar while keeping all single-player campaign progress intact.
+        <div className="bg-[#0e1422] border border-slate-800 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+          <p className="text-sm text-slate-300 max-w-2xl">
+            Friends & persistent invitations require a signed-in Clerk account. Your single-player
+            campaign progress remains safely saved locally.
+          </p>
+          {onOpenLogin && (
+            <button
+              onClick={() => {
+                audioEngine.playClick();
+                onOpenLogin();
+              }}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              Sign In with Clerk
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
