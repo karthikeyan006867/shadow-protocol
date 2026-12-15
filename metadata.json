@@ -1,0 +1,8 @@
+{
+  "name": "SHADOW PROTOCOL",
+  "description": "Tactical stealth, social deception, and logic infiltration browser game. Trust No Signal. Question Every Move.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,288 @@
+export type ScreenId =
+  | 'loading'
+  | 'welcome'
+  | 'auth'
+  | 'menu'
+  | 'profile'
+  | 'campaign'
+  | 'briefing'
+  | 'game'
+  | 'results'
+  | 'multiplayer'
+  | 'friends'
+  | 'leaderboard'
+  | 'settings';
+
+export type RoleType = 'OPERATIVE' | 'DECOY';
+export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
+export type AvatarId = 'ghost' | 'cipher' | 'spectre' | 'warden';
+export type CosmeticSuitId = 'cyan' | 'cobalt' | 'violet' | 'amber';
+export type CharacterState =
+  | 'IDLE'
+  | 'WALKING'
+  | 'RUNNING'
+  | 'INTERACTING'
+  | 'DETECTED'
+  | 'DISABLED'
+  | 'COMPLETED';
+
+export type AIState =
+  | 'PATROL'
+  | 'INVESTIGATE'
+  | 'OBSERVE'
+  | 'FOLLOW'
+  | 'COMPLETE_OBJECTIVE'
+  | 'CREATE_DISTRACTION'
+  | 'RETURN_TO_PATROL';
+
+export type GadgetId =
+  | 'HOLO_DECOY'
+  | 'SIGNAL_SCANNER'
+  | 'DISTRACTION_BEACON'
+  | 'KINETIC_BOOST'
+  | 'SECURITY_TOOL';
+
+export interface Gadget {
+  id: GadgetId;
+  name: string;
+  hotkey: string;
+  description: string;
+  cooldownSec: number;
+  durationSec: number;
+  rangeTiles: number;
+}
+
+export interface Settings {
+  musicVolume: number;
+  sfxVolume: number;
+  muted: boolean;
+  graphicsQuality: 'low' | 'medium' | 'high';
+  fullscreen: boolean;
+  clickToMove: boolean;
+  mouseSensitivity: number;
+  mobileJoystickSide: 'left' | 'right';
+  themeAccent: 'cyan' | 'blue' | 'violet';
+  reducedMotion: boolean;
+}
+
+export interface Player {
+  uid: string;
+  username: string;
+  email: string;
+  isGuest: boolean;
+  avatar: AvatarId;
+  cosmeticSuit: CosmeticSuitId;
+  level: number;
+  experience: number;
+  campaignProgress: number;
+  completedMissions: string[];
+  missionBestTimes: Record<string, number>;
+  missionStars: Record<string, number>;
+  totalMatches: number;
+  wins: number;
+  losses: number;
+  totalPlayTime: number;
+  achievements: string[];
+  settings: Settings;
+  createdAt: string;
+  lastLogin: string;
+}
+
+export interface Objective {
+  id: string;
+  title: string;
+  description: string;
+  type: 'terminal' | 'fragment' | 'switch' | 'door' | 'puzzle' | 'identify_decoy' | 'extract';
+  primary: boolean;
+  targetId?: string;
+  requiredCount?: number;
+  currentCount: number;
+  completed: boolean;
+}
+
+export interface MapInteractable {
+  id: string;
+  type: 'terminal' | 'fragment' | 'switch' | 'door' | 'clue' | 'puzzle_terminal' | 'extract';
+  x: number;
+  y: number;
+  label: string;
+  linkedId?: string;
+  requiresSwitchId?: string;
+  puzzleType?: 'circuit' | 'cipher';
+  clueText?: string;
+  isSecondary?: boolean;
+}
+
+export interface SecurityCameraDef {
+  id: string;
+  x: number;
+  y: number;
+  baseAngleDeg: number;
+  sweepArcDeg: number;
+  sweepSpeed: number;
+  rangeTiles: number;
+}
+
+export interface NPC {
+  id: string;
+  name: string;
+  kind: 'GUARD' | 'RESEARCHER';
+  isDecoy: boolean;
+  x: number;
+  y: number;
+  patrolPath: Array<{ x: number; y: number }>;
+  visionRange: number;
+  visionAngleDeg: number;
+  speed: number;
+  clueStatement: string;
+  suspiciousBehavior?: string;
+  state: AIState;
+}
+
+export interface Mission {
+  id: string;
+  index: number;
+  code: string;
+  title: string;
+  sector: string;
+  difficulty: 'EASY' | 'NORMAL' | 'HARD' | 'EXPERT';
+  briefing: string;
+  tacticalTip: string;
+  timeLimitSec: number | null;
+  dynamicCycleSec?: number;
+  xpReward: number;
+  bonusXpReward: number;
+  tileGrid: string[];
+  spawn: { x: number; y: number };
+  interactables: MapInteractable[];
+  cameras: SecurityCameraDef[];
+  npcs: NPC[];
+  objectives: Omit<Objective, 'currentCount' | 'completed'>[];
+  hasSocialDeception?: boolean;
+}
+
+export interface GameState {
+  missionId: string;
+  difficulty: DifficultyLevel;
+  status: 'PLAYING' | 'PAUSED' | 'WON' | 'LOST';
+  characterState: CharacterState;
+  elapsedSec: number;
+  remainingSec: number | null;
+  alertLevel: number;
+  timesDetected: number;
+  objectives: Objective[];
+  gadgetCooldowns: Record<GadgetId, number>;
+  activeGadgets: Partial<Record<GadgetId, number>>;
+  discoveredClues: string[];
+  scannedNpcIds: string[];
+  suspectedDecoyId: string | null;
+  failureReason?: string;
+}
+
+export interface MissionResult {
+  missionId: string;
+  missionTitle: string;
+  success: boolean;
+  elapsedSec: number;
+  timesDetected: number;
+  primaryCompleted: number;
+  primaryTotal: number;
+  secondaryCompleted: number;
+  secondaryTotal: number;
+  stars: number;
+  xpEarned: number;
+  newlyUnlockedAchievements: Achievement[];
+  nextMissionId: string | null;
+  failureReason?: string;
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  requirement: string;
+  reward: number;
+}
+
+export interface LeaderboardEntry {
+  uid: string;
+  username: string;
+  avatar: AvatarId;
+  level: number;
+  score: number;
+  weeklyScore: number;
+  missionsCompleted: number;
+  wins: number;
+}
+
+export interface RoomPlayer {
+  uid: string;
+  username: string;
+  avatar: AvatarId;
+  ready: boolean;
+  objectivesDone: number;
+  votedFor: string;
+  status: 'connected' | 'disconnected' | 'eliminated';
+}
+
+export interface Room {
+  id: string;
+  hostId: string;
+  roomCode: string;
+  visibility: 'public' | 'private' | 'friends';
+  playerCount: number;
+  maxPlayers: number;
+  status: 'waiting' | 'active' | 'voting' | 'finished';
+  phase: 'lobby' | 'objectives' | 'discussion' | 'results';
+  mapId: string;
+  durationMinutes: number;
+  winner: 'NONE' | RoleType;
+  players: RoomPlayer[];
+  myRole?: RoleType;
+  phaseEndsAt?: number;
+}
+
+export interface Match {
+  id: string;
+  roomId: string;
+  participantUids: string[];
+  participants: Array<{ uid: string; username: string; role?: RoleType }>;
+  winner: RoleType;
+  duration: number;
+  completedAt: string;
+  gameMode: 'CAMPAIGN' | 'MULTIPLAYER';
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface FriendRelation {
+  id: string;
+  users: string[];
+  requesterId: string;
+  recipientId: string;
+  requesterName: string;
+  recipientName: string;
+  status: 'pending' | 'accepted';
+  roomInviteCode: string;
+}
+
+export interface DiscussionState {
+  active: boolean;
+  calledBy: string;
+  reason: string;
+  endsAt: number;
+  votes: Record<string, string>;
+}
+
+export interface PuzzleData {
+  interactableId: string;
+  title: string;
+  puzzleType: 'circuit' | 'cipher';
+}

@@ -1,0 +1,124 @@
+import { AvatarId, CosmeticSuitId, Player, Settings } from '../../types/game';
+
+const GUEST_STORAGE_KEY = 'shadow_protocol_guest_profile_v1';
+const SETTINGS_STORAGE_KEY = 'shadow_protocol_settings_v1';
+
+export const DEFAULT_SETTINGS: Settings = {
+  musicVolume: 0.45,
+  sfxVolume: 0.72,
+  muted: false,
+  graphicsQuality: 'high',
+  fullscreen: false,
+  clickToMove: true,
+  mouseSensitivity: 1.0,
+  mobileJoystickSide: 'left',
+  themeAccent: 'cyan',
+  reducedMotion: false,
+};
+
+export function createDefaultGuestProfile(username = 'Operative-01'): Player {
+  const now = new Date().toISOString();
+  return {
+    uid: `guest_${Math.random().toString(36).slice(2, 10)}`,
+    username,
+    email: '',
+    isGuest: true,
+    avatar: 'ghost',
+    cosmeticSuit: 'cyan',
+    level: 1,
+    experience: 0,
+    campaignProgress: 0,
+    completedMissions: [],
+    missionBestTimes: {},
+    missionStars: {},
+    totalMatches: 0,
+    wins: 0,
+    losses: 0,
+    totalPlayTime: 0,
+    achievements: [],
+    settings: loadLocalSettings(),
+    createdAt: now,
+    lastLogin: now,
+  };
+}
+
+export function loadGuestProfile(): Player | null {
+  try {
+    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Player;
+    if (!parsed || typeof parsed.uid !== 'string') return null;
+    return {
+      ...createDefaultGuestProfile(parsed.username),
+      ...parsed,
+      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveGuestProfile(player: Player): void {
+  try {
+    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(player));
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(player.settings));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function clearGuestProfile(): void {
+  try {
+    localStorage.removeItem(GUEST_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadLocalSettings(): Settings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveLocalSettings(settings: Settings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export const AVATAR_ASSETS: Record<AvatarId, { label: string; src: string; specialty: string }> = {
+  ghost: {
+    label: 'Ghost',
+    src: '/src/assets/images/avatar_operative_ghost_1797291567444.jpg',
+    specialty: 'Infiltration & Sightline Evasion',
+  },
+  cipher: {
+    label: 'Cipher',
+    src: '/src/assets/images/avatar_operative_cipher_1797291567273.jpg',
+    specialty: 'Terminal Decryption & Signals',
+  },
+  spectre: {
+    label: 'Spectre',
+    src: '/src/assets/images/avatar_operative_spectre_1797291567426.jpg',
+    specialty: 'Covert Bypass & Counter-Intel',
+  },
+  warden: {
+    label: 'Warden',
+    src: '/src/assets/images/avatar_operative_warden_1797291567511.jpg',
+    specialty: 'Systems Override & Defense',
+  },
+};
+
+export const COSMETIC_SUITS: Array<{ id: CosmeticSuitId; label: string; hex: string; unlockLevel: number }> = [
+  { id: 'cyan', label: 'Arctic Cyan', hex: '#06b6d4', unlockLevel: 1 },
+  { id: 'cobalt', label: 'Electric Cobalt', hex: '#3b82f6', unlockLevel: 2 },
+  { id: 'violet', label: 'Spectral Violet', hex: '#8b5cf6', unlockLevel: 4 },
+  { id: 'amber', label: 'Solar Amber', hex: '#f59e0b', unlockLevel: 6 },
+];
