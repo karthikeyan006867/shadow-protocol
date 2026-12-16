@@ -534,6 +534,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 
       {/* Interactive Puzzle Modal */}
       <PuzzleModal
+        key={activePuzzle?.interactableId ?? 'none'}
         puzzle={activePuzzle}
         onSolve={(id) => {
           setActivePuzzle(null);

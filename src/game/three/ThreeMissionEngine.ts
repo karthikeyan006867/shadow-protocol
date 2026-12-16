@@ -813,6 +813,14 @@ export class ThreeMissionEngine {
 
     if (e.repeat) return;
     if (code === 'KeyE' || code === 'Space') {
+      if (
+        code === 'Space' &&
+        !this.isPaused &&
+        !(document.activeElement instanceof HTMLInputElement) &&
+        !(document.activeElement instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+      }
       this.triggerInteract();
     } else if (code === 'Digit1') {
       this.triggerGadget('HOLO_DECOY');
@@ -982,6 +990,11 @@ export class ThreeMissionEngine {
 
   public setPaused(paused: boolean): void {
     this.isPaused = paused;
+    if (paused) {
+      this.keysDown.clear();
+      this.moveTarget = null;
+      this.joystickVec = { x: 0, y: 0 };
+    }
     this.emitState();
   }
 
@@ -1185,34 +1198,42 @@ export class ThreeMissionEngine {
     audioEngine.playObjectiveComplete();
     this.vibrate(22);
 
+    const isSecondary = Boolean(item.isSecondary);
     if (item.type === 'switch') {
       if (item.linkedId) this.openDoors.add(item.linkedId);
-      this.advanceObjective('switch', item.id);
+      this.advanceObjective('switch', item.id, isSecondary);
       this.config.callbacks.onToast(`${item.label} activated — barrier unlocked.`, 'success');
     } else if (item.type === 'terminal') {
-      this.advanceObjective('terminal', item.id);
+      this.advanceObjective('terminal', item.id, isSecondary);
       this.config.callbacks.onToast(`${item.label} synchronized.`, 'success');
     } else if (item.type === 'fragment') {
-      this.advanceObjective('fragment', item.id);
+      this.advanceObjective('fragment', item.id, isSecondary);
       this.config.callbacks.onToast(`${item.label} acquired.`, 'success');
     } else if (item.type === 'clue') {
       const text = `[LOG] ${item.label}: ${item.clueText ?? ''}`;
       if (!this.discoveredClues.includes(text)) this.discoveredClues.push(text);
-      this.advanceObjective('terminal', item.id);
+      this.advanceObjective('terminal', item.id, isSecondary);
       this.config.callbacks.onToast(text, 'info');
     }
 
     this.emitState();
   }
 
-  private advanceObjective(type: Objective['type'], targetId?: string): void {
+  private advanceObjective(
+    type: Objective['type'],
+    targetId?: string,
+    isSecondarySource = false
+  ): void {
     for (const obj of this.objectives) {
-      if (obj.completed) continue;
-      if (obj.type === type && (!obj.targetId || obj.targetId === targetId)) {
-        obj.currentCount = Math.min(obj.requiredCount ?? 1, obj.currentCount + 1);
-        if (obj.currentCount >= (obj.requiredCount ?? 1)) {
-          obj.completed = true;
-        }
+      if (obj.completed || obj.type !== type) continue;
+      if (obj.targetId) {
+        if (obj.targetId !== targetId) continue;
+      } else if (obj.primary && isSecondarySource) {
+        continue;
+      }
+      obj.currentCount = Math.min(obj.requiredCount ?? 1, obj.currentCount + 1);
+      if (obj.currentCount >= (obj.requiredCount ?? 1)) {
+        obj.completed = true;
       }
     }
   }
@@ -1358,7 +1379,8 @@ export class ThreeMissionEngine {
       }
     }
 
-    // Update AI Agents & detect player
+    // Update AI Agents & detect player (brief 1.8s spawn grace prevents unfair frame-1 spotting)
+    const inSpawnGrace = this.elapsedSec < 1.8;
     const distractionPoint = this.activePings[0]
       ? { x: this.activePings[0].x, y: this.activePings[0].z }
       : null;
@@ -1366,6 +1388,7 @@ export class ThreeMissionEngine {
 
     for (const ag of this.agentVisuals) {
       const seesPlayer =
+        !inSpawnGrace &&
         ag.kind === 'GUARD' &&
         ag.runtime.disabledTimer <= 0 &&
         this.isPointInCone(
@@ -1392,20 +1415,22 @@ export class ThreeMissionEngine {
       );
     }
 
-    for (const cam of this.cameraUnits) {
-      if (cam.disabledTimer > 0) continue;
-      if (
-        this.isPointInCone(
-          cam.worldX,
-          cam.worldZ,
-          cam.currentAngleRad,
-          cam.def.rangeTiles * TILE_SIZE,
-          THREE.MathUtils.degToRad(44),
-          this.playerPos.x,
-          this.playerPos.y
-        )
-      ) {
-        spottedThisFrame = true;
+    if (!inSpawnGrace) {
+      for (const cam of this.cameraUnits) {
+        if (cam.disabledTimer > 0) continue;
+        if (
+          this.isPointInCone(
+            cam.worldX,
+            cam.worldZ,
+            cam.currentAngleRad,
+            cam.def.rangeTiles * TILE_SIZE,
+            THREE.MathUtils.degToRad(44),
+            this.playerPos.x,
+            this.playerPos.y
+          )
+        ) {
+          spottedThisFrame = true;
+        }
       }
     }
 
@@ -1486,8 +1511,9 @@ export class ThreeMissionEngine {
       const nextX = this.playerPos.x + vx * baseSpeed * dt;
       const nextZ = this.playerPos.y + vz * baseSpeed * dt;
 
-      if (this.isWalkableWorld(nextX, this.playerPos.y)) this.playerPos.x = nextX;
-      if (this.isWalkableWorld(this.playerPos.x, nextZ)) this.playerPos.y = nextZ;
+      const escapingLaser = this.overlapsActiveLaser(this.playerPos.x, this.playerPos.y);
+      if (this.isWalkableWorld(nextX, this.playerPos.y, escapingLaser)) this.playerPos.x = nextX;
+      if (this.isWalkableWorld(this.playerPos.x, nextZ, escapingLaser)) this.playerPos.y = nextZ;
 
       if (this.interactHoldTimer > 0) this.characterState = 'INTERACTING';
       else this.characterState = sprinting || boostMult > 1 ? 'RUNNING' : 'WALKING';
@@ -1574,9 +1600,11 @@ export class ThreeMissionEngine {
     }
 
     const lasersOn = this.areLasersActive();
+    const laserWarningFlicker =
+      !lasersOn && this.isLaserAboutToActivate() && Math.floor(this.elapsedSec * 14) % 2 === 0;
     for (const lb of this.laserBarriers) {
       for (const beam of lb.beams) {
-        beam.visible = lasersOn;
+        beam.visible = lasersOn || laserWarningFlicker;
       }
     }
 
@@ -1736,14 +1764,16 @@ export class ThreeMissionEngine {
       let hitX = ox + cosA * rangeWorld;
       let hitZ = oz + sinA * rangeWorld;
 
-      const steps = 12;
+      const originTx = Math.floor(ox / TILE_SIZE);
+      const originTy = Math.floor(oz / TILE_SIZE);
+      const steps = Math.max(12, Math.ceil(rangeWorld / 0.35));
       for (let s = 1; s <= steps; s++) {
         const sx = ox + cosA * ((rangeWorld * s) / steps);
         const sz = oz + sinA * ((rangeWorld * s) / steps);
         const tx = Math.floor(sx / TILE_SIZE);
         const ty = Math.floor(sz / TILE_SIZE);
-        const row = this.mission.tileGrid[ty];
-        if (!row || row[tx] === '#') {
+        if (tx === originTx && ty === originTy) continue;
+        if (this.blocksVisionTile(tx, ty)) {
           hitX = sx;
           hitZ = sz;
           break;
@@ -1833,10 +1863,24 @@ export class ThreeMissionEngine {
     this.promptBadgeEl.style.display = 'none';
   }
 
+  private blocksVisionTile(tx: number, ty: number): boolean {
+    const row = this.mission.tileGrid[ty];
+    if (!row || tx < 0 || tx >= row.length) return true;
+    const ch = row[tx];
+    if (ch === '#' || ch === '=') return true;
+    if (ch === 'D') {
+      const doorObj = this.mission.interactables.find(
+        (i) => i.type === 'door' && i.x === tx && i.y === ty
+      );
+      return !doorObj || !this.openDoors.has(doorObj.id);
+    }
+    return false;
+  }
+
   private areLasersActive(): boolean {
     if (this.mission.dynamicCycleSec) {
       const phase = this.elapsedSec % this.mission.dynamicCycleSec;
-      return phase < this.mission.dynamicCycleSec * 0.58;
+      return phase < this.mission.dynamicCycleSec * 0.5;
     }
     return (
       !this.mission.interactables.some(
@@ -1848,7 +1892,32 @@ export class ThreeMissionEngine {
     );
   }
 
-  private isWalkableWorld(wx: number, wz: number): boolean {
+  private isLaserAboutToActivate(): boolean {
+    if (!this.mission.dynamicCycleSec) return false;
+    const cycle = this.mission.dynamicCycleSec;
+    const phase = this.elapsedSec % cycle;
+    return phase >= cycle - 0.9;
+  }
+
+  private overlapsActiveLaser(wx: number, wz: number): boolean {
+    if (!this.areLasersActive()) return false;
+    const r = 0.48;
+    const corners = [
+      [wx - r, wz - r],
+      [wx + r, wz - r],
+      [wx - r, wz + r],
+      [wx + r, wz + r],
+    ];
+    for (const [cx, cz] of corners) {
+      const tx = Math.floor(cx / TILE_SIZE);
+      const ty = Math.floor(cz / TILE_SIZE);
+      const row = this.mission.tileGrid[ty];
+      if (row && row[tx] === 'L') return true;
+    }
+    return false;
+  }
+
+  private isWalkableWorld(wx: number, wz: number, ignoreLasers = false): boolean {
     const r = 0.48;
     const corners = [
       [wx - r, wz - r],
@@ -1870,7 +1939,7 @@ export class ThreeMissionEngine {
         );
         if (doorObj && !this.openDoors.has(doorObj.id)) return false;
       }
-      if (ch === 'L' && this.areLasersActive()) return false;
+      if (!ignoreLasers && ch === 'L' && this.areLasersActive()) return false;
     }
     return true;
   }
@@ -1892,15 +1961,17 @@ export class ThreeMissionEngine {
     const diff = Math.abs(Math.atan2(Math.sin(angleToTarget - dirRad), Math.cos(angleToTarget - dirRad)));
     if (diff > fovRad / 2) return false;
 
-    const steps = Math.max(4, Math.ceil(dist / 0.5));
+    const originTileX = Math.floor(ox / TILE_SIZE);
+    const originTileY = Math.floor(oz / TILE_SIZE);
+    const steps = Math.max(6, Math.ceil(dist / 0.35));
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
       const sx = ox + dx * t;
       const sz = oz + dz * t;
       const tileX = Math.floor(sx / TILE_SIZE);
       const tileY = Math.floor(sz / TILE_SIZE);
-      const row = this.mission.tileGrid[tileY];
-      if (!row || row[tileX] === '#') return false;
+      if (tileX === originTileX && tileY === originTileY) continue;
+      if (this.blocksVisionTile(tileX, tileY)) return false;
     }
     return true;
   }

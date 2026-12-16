@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, X } from 'lucide-react';
 import { PuzzleData } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
@@ -9,9 +9,46 @@ interface PuzzleModalProps {
   onClose: () => void;
 }
 
+const DEFAULT_ROTATIONS = [90, 180, 270, 90];
+
+function getInitialRotations(interactableId?: string): number[] {
+  if (!interactableId) return [...DEFAULT_ROTATIONS];
+  let hash = 0;
+  for (let i = 0; i < interactableId.length; i++) {
+    hash = (hash * 31 + interactableId.charCodeAt(i)) >>> 0;
+  }
+  const angles = [0, 90, 180, 270];
+  const next = [0, 1, 2, 3].map((idx) => angles[(hash + idx * 3 + 1) % 4]);
+  if (next.every((deg) => deg % 360 === 0)) {
+    next[0] = 90;
+    next[2] = 180;
+  }
+  return next;
+}
+
 export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClose }) => {
-  const [rotations, setRotations] = useState<number[]>([90, 180, 270, 90]);
+  const [rotations, setRotations] = useState<number[]>(() =>
+    getInitialRotations(puzzle?.interactableId)
+  );
   const [cipherSeq, setCipherSeq] = useState<number[]>([]);
+  const solvingRef = useRef(false);
+  const solveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (solveTimerRef.current !== null) {
+      window.clearTimeout(solveTimerRef.current);
+      solveTimerRef.current = null;
+    }
+    solvingRef.current = false;
+    setRotations(getInitialRotations(puzzle?.interactableId));
+    setCipherSeq([]);
+    return () => {
+      if (solveTimerRef.current !== null) {
+        window.clearTimeout(solveTimerRef.current);
+        solveTimerRef.current = null;
+      }
+    };
+  }, [puzzle?.interactableId]);
 
   const targetCipher = useMemo(() => {
     if (!puzzle) return [2, 0, 3, 1];
@@ -28,15 +65,22 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
   const isCircuitSolved = rotations.every((r) => r % 360 === 0);
 
   const handleRotateNode = (idx: number) => {
+    if (solvingRef.current) return;
     audioEngine.playClick();
     const next = rotations.map((r, i) => (i === idx ? (r + 90) % 360 : r));
     setRotations(next);
     if (next.every((r) => r % 360 === 0)) {
-      setTimeout(() => onSolve(puzzle.interactableId), 220);
+      solvingRef.current = true;
+      const targetId = puzzle.interactableId;
+      solveTimerRef.current = window.setTimeout(() => {
+        solveTimerRef.current = null;
+        onSolve(targetId);
+      }, 220);
     }
   };
 
   const handleCipherTap = (val: number) => {
+    if (solvingRef.current) return;
     audioEngine.playClick();
     const next = [...cipherSeq, val];
     const step = next.length - 1;
@@ -47,9 +91,12 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
     }
     setCipherSeq(next);
     if (next.length === targetCipher.length) {
-      setTimeout(() => {
+      solvingRef.current = true;
+      const targetId = puzzle.interactableId;
+      solveTimerRef.current = window.setTimeout(() => {
+        solveTimerRef.current = null;
         setCipherSeq([]);
-        onSolve(puzzle.interactableId);
+        onSolve(targetId);
       }, 220);
     }
   };
