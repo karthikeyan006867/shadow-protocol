@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SignIn, SignUp } from '@clerk/clerk-react';
+import { Show, SignIn, SignUp } from '@clerk/react';
 import { ArrowLeft, Cloud, KeyRound, ShieldCheck, Trophy, UserCheck, Users } from 'lucide-react';
 import { audioEngine } from '../../utils/audio';
 
@@ -11,14 +11,18 @@ interface AuthScreenProps {
   onBack: () => void;
 }
 
-const clerkAppearance = {
+const clerkAppearance: React.ComponentProps<typeof SignIn>['appearance'] = {
   variables: {
     colorPrimary: '#2563eb',
+    colorPrimaryForeground: '#ffffff',
     colorBackground: '#0e1422',
-    colorInputBackground: '#080c14',
-    colorInputText: '#f8fafc',
-    colorText: '#f8fafc',
-    colorTextSecondary: '#94a3b8',
+    colorMuted: '#131b2c',
+    colorInput: '#080c14',
+    colorInputForeground: '#f8fafc',
+    colorForeground: '#f8fafc',
+    colorMutedForeground: '#94a3b8',
+    colorNeutral: '#f8fafc',
+    colorBorder: '#1e293b',
     colorDanger: '#fb7185',
     borderRadius: '0.65rem',
   },
@@ -112,21 +116,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
 
               <div className="flex justify-center w-full">
-                {mode === 'login' ? (
-                  <SignIn
-                    routing="hash"
-                    fallbackRedirectUrl="/"
-                    signUpFallbackRedirectUrl="/"
-                    appearance={clerkAppearance}
-                  />
-                ) : (
-                  <SignUp
-                    routing="hash"
-                    fallbackRedirectUrl="/"
-                    signInFallbackRedirectUrl="/"
-                    appearance={clerkAppearance}
-                  />
-                )}
+                <Show
+                  when="signed-out"
+                  fallback={
+                    <div className="w-full p-5 rounded-xl bg-[#0b111e] border border-slate-800 text-center text-xs text-slate-300">
+                      Session verified. Loading your operative profile...
+                    </div>
+                  }
+                >
+                  {mode === 'login' ? (
+                    <SignIn
+                      routing="hash"
+                      fallbackRedirectUrl="/"
+                      signUpFallbackRedirectUrl="/"
+                      appearance={clerkAppearance}
+                    />
+                  ) : (
+                    <SignUp
+                      routing="hash"
+                      fallbackRedirectUrl="/"
+                      signInFallbackRedirectUrl="/"
+                      appearance={clerkAppearance}
+                    />
+                  )}
+                </Show>
               </div>
             </>
           ) : (

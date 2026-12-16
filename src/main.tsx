@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ClerkProvider } from '@clerk/clerk-react';
+import { ClerkProvider } from '@clerk/react';
 import { LoadingScreen } from './components/auth/LoadingScreen.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import App from './App.tsx';

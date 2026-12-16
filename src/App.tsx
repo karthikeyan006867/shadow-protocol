@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useAuth, useClerk, useUser } from '@clerk/clerk-react';
+import { useAuth, useClerk, useUser } from '@clerk/react';
 import { AppShell } from './components/common/AppShell';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { AuthScreen } from './components/auth/AuthScreen';
