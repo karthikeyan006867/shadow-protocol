@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { extractBearerHeader, getQueryParam, verifyClerkBearer } from '../lib/serverAuth.js';
 import {
   applyRoomAction,
+  createInitialLiveState,
   createInitialSurveillance,
   normalizeSecurityTier,
   serializeRoomForPlayer,
@@ -415,18 +416,19 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         const visibility: ServerRoom['visibility'] = VALID_VISIBILITIES.has(rawVis)
           ? rawVis
           : 'public';
-        const maxPlayers = Math.min(8, Math.max(4, Math.round(parseFiniteNumber(body.maxPlayers ?? 6, 6))));
+        const maxPlayers = Math.min(12, Math.max(2, Math.round(parseFiniteNumber(body.maxPlayers ?? 8, 8))));
         const durationMinutes = Math.min(
-          15,
-          Math.max(3, Math.round(parseFiniteNumber(body.durationMinutes ?? 6, 6)))
+          20,
+          Math.max(3, Math.round(parseFiniteNumber(body.durationMinutes ?? 8, 8)))
         );
 
         const securityTier = normalizeSecurityTier(body.securityTier);
+        const roomCode = makeRoomCode();
 
         const room: ServerRoom = {
           id: makeRoomId(),
           hostId,
-          roomCode: makeRoomCode(),
+          roomCode,
           visibility,
           maxPlayers,
           status: 'waiting',
@@ -447,7 +449,8 @@ export default async function handler(req: ApiReq, res: ApiRes) {
           ],
           privateRoles: {},
           chat: [],
-          surveillance: createInitialSurveillance(securityTier, maxPlayers),
+          surveillance: createInitialSurveillance(securityTier, 1),
+          liveState: createInitialLiveState(roomCode),
           expiresAt: Date.now() + 2 * 60 * 60 * 1000,
         };
         await saveRoom(room);
@@ -507,6 +510,9 @@ export default async function handler(req: ApiReq, res: ApiRes) {
           votedFor: '',
           status: 'connected',
         });
+        if (room.surveillance) {
+          room.surveillance.tasksRequired = Math.max(5, room.players.length * 5);
+        }
         await saveRoom(room);
       }
       res.status(200).json({ room: serializeRoomForPlayer(room, uid) });
@@ -584,6 +590,21 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         username: body.username,
         text: typeof body.text === 'string' ? body.text : undefined,
         sabotageType: typeof body.sabotageType === 'string' ? body.sabotageType : undefined,
+        taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+        zoneDifficulty: typeof body.zoneDifficulty === 'string' ? body.zoneDifficulty : undefined,
+        x: body.x,
+        z: body.z,
+        yaw: body.yaw,
+        hp: body.hp,
+        state: body.state,
+        crouching: body.crouching,
+        suitColor: body.suitColor,
+        x1: body.x1,
+        z1: body.z1,
+        x2: body.x2,
+        z2: body.z2,
+        botId: typeof body.botId === 'string' ? body.botId : undefined,
+        hitKind: typeof body.hitKind === 'string' ? body.hitKind : undefined,
       });
       if (result.error) {
         res.status(result.statusCode ?? 400).json({ error: result.error });

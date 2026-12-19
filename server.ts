@@ -6,7 +6,9 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { verifyClerkBearer } from './lib/serverAuth.ts';
 import {
   applyRoomAction,
+  createInitialLiveState,
   createInitialSurveillance,
+  ensureLiveState,
   normalizeSecurityTier,
   serializeRoomForPlayer,
   tickRoomSurveillance,
@@ -26,6 +28,7 @@ import {
   sanitizeUsername,
   saveFinalizedMatch,
   saveRoom,
+  ServerLivePlayer,
   ServerPlayer,
   ServerRoom,
   setFriendRoomInvite,
@@ -37,6 +40,8 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 const roomSockets = new Map<string, Map<string, WebSocket>>();
+const roomLivePoses = new Map<string, Map<string, ServerLivePlayer>>();
+const roomZoneFactor = new Map<string, number>();
 const chatRateLimit = new Map<string, number>();
 
 function makeCode(): string {
@@ -78,12 +83,15 @@ setInterval(async () => {
     const conns = roomSockets.get(roomId);
     if (!conns || conns.size === 0) {
       roomSockets.delete(roomId);
+      roomLivePoses.delete(roomId);
+      roomZoneFactor.delete(roomId);
       continue;
     }
     try {
       const room = await getRoomById(roomId);
       if (!room) continue;
       if (room.phase === 'objectives' && tickRoomSurveillance(room)) {
+        roomZoneFactor.set(roomId, ensureLiveState(room).zoneRadiusFactor);
         await saveRoom(room);
         broadcastRoom(room);
       }
@@ -351,12 +359,13 @@ async function startServer() {
     }
 
     const id = `room_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const maxPlayers = Math.min(8, Math.max(4, Number(body.maxPlayers || 6)));
+    const maxPlayers = Math.min(12, Math.max(2, Number(body.maxPlayers || 8)));
     const securityTier = normalizeSecurityTier(body.securityTier);
+    const roomCode = makeCode();
     const room: ServerRoom = {
       id,
       hostId,
-      roomCode: makeCode(),
+      roomCode,
       visibility: ['public', 'private', 'friends'].includes(String(body.visibility))
         ? (body.visibility as ServerRoom['visibility'])
         : 'public',
@@ -364,7 +373,7 @@ async function startServer() {
       status: 'waiting',
       phase: 'lobby',
       mapId: typeof body.mapId === 'string' ? body.mapId.slice(0, 40) : 'mission-03',
-      durationMinutes: Math.min(15, Math.max(3, Number(body.durationMinutes || 6))),
+      durationMinutes: Math.min(20, Math.max(3, Number(body.durationMinutes || 8))),
       winner: 'NONE',
       players: [
         {
@@ -379,7 +388,8 @@ async function startServer() {
       ],
       privateRoles: {},
       chat: [],
-      surveillance: createInitialSurveillance(securityTier, maxPlayers),
+      surveillance: createInitialSurveillance(securityTier, 1),
+      liveState: createInitialLiveState(roomCode),
       expiresAt: Date.now() + 2 * 60 * 60 * 1000,
     };
 
@@ -432,6 +442,9 @@ async function startServer() {
           votedFor: '',
           status: 'connected',
         });
+        if (room.surveillance) {
+          room.surveillance.tasksRequired = Math.max(5, room.players.length * 5);
+        }
         await saveRoom(room);
       }
       broadcastRoom(room);
@@ -493,6 +506,85 @@ async function startServer() {
 
         const effectiveUid = boundUid || uid;
         if (!roomId || !effectiveUid) return;
+
+        // Fast-path real-time player movement streaming (~15Hz) over WebSocket — pure in-memory cache (no per-frame DB query)
+        if (type === 'player:state' || type === 'player:sync') {
+          const x = Number(msg.x);
+          const z = Number(msg.z);
+          if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+          const now = Date.now();
+          let poses = roomLivePoses.get(roomId);
+          if (!poses) {
+            poses = new Map<string, ServerLivePlayer>();
+            roomLivePoses.set(roomId, poses);
+          }
+          const prev = poses.get(effectiveUid);
+          const rawState = String(msg.state || 'IDLE').toUpperCase();
+          const safeState: ServerLivePlayer['state'] =
+            rawState === 'WALK' || rawState === 'WALKING'
+              ? 'WALKING'
+              : rawState === 'RUN' || rawState === 'RUNNING'
+              ? 'RUNNING'
+              : rawState === 'HACK' || rawState === 'INTERACTING'
+              ? 'INTERACTING'
+              : rawState === 'CAUGHT' || rawState === 'DETECTED'
+              ? 'DETECTED'
+              : rawState === 'DISABLED'
+              ? 'DISABLED'
+              : rawState === 'COMPLETED'
+              ? 'COMPLETED'
+              : 'IDLE';
+          const suitOptions: ServerLivePlayer['suitColor'][] = ['cyan', 'cobalt', 'violet', 'amber'];
+          let h = 0;
+          for (let i = 0; i < effectiveUid.length; i++) h = (h * 31 + effectiveUid.charCodeAt(i)) >>> 0;
+          const fallbackSuit = suitOptions[h % suitOptions.length];
+          const rawSuit = String(msg.suitColor || '');
+          const suitColor: ServerLivePlayer['suitColor'] =
+            rawSuit === 'cyan' || rawSuit === 'cobalt' || rawSuit === 'violet' || rawSuit === 'amber'
+              ? rawSuit
+              : prev?.suitColor || fallbackSuit;
+          const rawAvatar = String(msg.avatar || '');
+          const avatar: ServerLivePlayer['avatar'] =
+            rawAvatar === 'ghost' || rawAvatar === 'cipher' || rawAvatar === 'spectre' || rawAvatar === 'warden'
+              ? rawAvatar
+              : prev?.avatar || 'ghost';
+          const pose: ServerLivePlayer = {
+            uid: effectiveUid,
+            username: sanitizeUsername(msg.username || prev?.username || 'Operative', 'Operative'),
+            avatar,
+            suitColor,
+            x: Math.max(-10, Math.min(240, x)),
+            z: Math.max(-10, Math.min(240, z)),
+            yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : prev?.yaw ?? 0,
+            hp: Math.max(0, Math.min(100, Number.isFinite(Number(msg.hp)) ? Number(msg.hp) : prev?.hp ?? 100)),
+            state: safeState,
+            crouching: Boolean(msg.crouching),
+            updatedAt: now,
+          };
+          poses.set(effectiveUid, pose);
+          // Prune stale sockets > 18s
+          const serialized: Record<string, ServerLivePlayer> = {};
+          for (const [pUid, pPose] of poses.entries()) {
+            if (now - pPose.updatedAt > 18000) {
+              poses.delete(pUid);
+            } else {
+              serialized[pUid] = pPose;
+            }
+          }
+          const conns = roomSockets.get(roomId);
+          if (conns) {
+            const payload = JSON.stringify({
+              type: 'world:players',
+              players: serialized,
+              zoneRadiusFactor: roomZoneFactor.get(roomId) ?? 1,
+            });
+            for (const sock of conns.values()) {
+              if (sock.readyState === WebSocket.OPEN) sock.send(payload);
+            }
+          }
+          return;
+        }
+
         const room = await getRoomById(roomId);
         if (!room) return;
 
@@ -516,18 +608,52 @@ async function startServer() {
           username: msg.username,
           text: typeof msg.text === 'string' ? msg.text : undefined,
           sabotageType: typeof msg.sabotageType === 'string' ? msg.sabotageType : undefined,
+          taskId: typeof msg.taskId === 'string' ? msg.taskId : undefined,
+          zoneDifficulty: typeof msg.zoneDifficulty === 'string' ? msg.zoneDifficulty : undefined,
+          x: msg.x,
+          z: msg.z,
+          yaw: msg.yaw,
+          hp: msg.hp,
+          state: msg.state,
+          crouching: msg.crouching,
+          suitColor: msg.suitColor,
+          x1: msg.x1,
+          z1: msg.z1,
+          x2: msg.x2,
+          z2: msg.z2,
+          botId: typeof msg.botId === 'string' ? msg.botId : undefined,
+          hitKind: typeof msg.hitKind === 'string' ? msg.hitKind : undefined,
         });
 
         if (result.error) {
           ws.send(JSON.stringify({ type: 'error', error: result.error }));
           return;
         }
+        if (type === 'room:start' && !result.error) {
+          roomLivePoses.delete(roomId);
+          roomZoneFactor.set(roomId, 1);
+        }
         if (type === 'room:leave') {
           roomSockets.get(roomId)?.delete(effectiveUid);
+          roomLivePoses.get(roomId)?.delete(effectiveUid);
         }
         if (result.deleted) {
           roomSockets.delete(roomId);
+          roomLivePoses.delete(roomId);
+          roomZoneFactor.delete(roomId);
           return;
+        }
+        if (room.liveState) {
+          roomZoneFactor.set(roomId, room.liveState.zoneRadiusFactor);
+          const poses = roomLivePoses.get(roomId);
+          if (poses) {
+            for (const [pUid, lp] of Object.entries(room.liveState.players)) {
+              const cached = poses.get(pUid);
+              if (cached) {
+                cached.hp = lp.hp;
+              }
+            }
+          }
         }
         if (result.chatUpdated) broadcastChat(room);
         if (result.stateUpdated) broadcastRoom(room);
@@ -539,6 +665,7 @@ async function startServer() {
     ws.on('close', async () => {
       if (!boundRoomId || !boundUid) return;
       roomSockets.get(boundRoomId)?.delete(boundUid);
+      roomLivePoses.get(boundRoomId)?.delete(boundUid);
       try {
         const room = await getRoomById(boundRoomId);
         if (room) {

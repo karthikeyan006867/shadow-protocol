@@ -18,6 +18,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
+import { expandMissionForBigArena } from '../../game/maps/arenaExpander';
 import {
   createMultiplayerMissionVariant,
   SECURITY_TIER_CONFIGS,
@@ -30,6 +31,7 @@ import {
 } from '../../services/multiplayer/transport';
 import {
   ChatMessage,
+  LivePlayerPose,
   Mission,
   Player,
   PuzzleData,
@@ -41,6 +43,7 @@ import {
 import { audioEngine } from '../../utils/audio';
 import { PuzzleModal } from '../common/PuzzleModal';
 import { GameViewport } from '../dashboard/GameViewport';
+import { MultiplayerArenaView } from './MultiplayerArenaView';
 
 interface MultiplayerLobbyScreenProps {
   player: Player;
@@ -92,6 +95,10 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
 }) => {
   const transportRef = useRef<MultiplayerTransport | null>(null);
   const taskCounterRef = useRef(0);
+  const liveWorldRef = useRef<{
+    players: Record<string, LivePlayerPose>;
+    zoneRadiusFactor: number;
+  }>({ players: {}, zoneRadiusFactor: 1 });
 
   const [transportMode, setTransportMode] = useState<
     'websocket' | 'serverless' | 'unavailable' | 'loading'
@@ -103,10 +110,10 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
   const [joinCode, setJoinCode] = useState(initialInviteCode ?? '');
   const [visibility, setVisibility] = useState<'public' | 'private' | 'friends'>('public');
   const [securityTier, setSecurityTier] = useState<SecurityTier>('BLACK_SITE');
-  const [maxPlayers, setMaxPlayers] = useState(6);
+  const [maxPlayers, setMaxPlayers] = useState(8);
   const [mapId, setMapId] = useState('mission-03');
   const [sectorSearch, setSectorSearch] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState(6);
+  const [durationMinutes, setDurationMinutes] = useState(8);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [practiceMission, setPracticeMission] = useState<Mission | null>(null);
@@ -150,6 +157,9 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
       },
       onChatMessage: (msgs) => setChatMessages(msgs),
       onError: (msg) => setError(msg),
+      onWorldPlayers: (players, zoneRadiusFactor) => {
+        liveWorldRef.current = { players, zoneRadiusFactor };
+      },
     });
     return unsub;
   }, [activeRoomId, player.uid]);
@@ -193,6 +203,15 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
   const selectedGuardCount = useMemo(
     () => selectedMission.npcs.filter((n) => n.kind === 'GUARD').length,
     [selectedMission]
+  );
+  const expandedPreview = useMemo(
+    () =>
+      expandMissionForBigArena(selectedMission, {
+        mode: 'multiplayer',
+        tier: securityTier,
+        memberCount: Math.max(1, Math.min(12, maxPlayers)),
+      }),
+    [selectedMission, securityTier, maxPlayers]
   );
 
   const runAction = async (fn: () => Promise<void> | undefined, fallbackMsg: string) => {
@@ -274,7 +293,14 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
     setPracticeBanner(null);
     setPendingTaskPuzzle(null);
     setPracticeFromActiveRoom(fromRoom);
-    setPracticeMission(createMultiplayerMissionVariant(base, tier));
+    const variant = createMultiplayerMissionVariant(base, tier);
+    setPracticeMission(
+      expandMissionForBigArena(variant, {
+        mode: 'multiplayer',
+        tier,
+        memberCount: fromRoom && activeRoom ? Math.max(1, activeRoom.players.length) : 2,
+      })
+    );
   };
 
   // Full-screen 3D High-Sec Sector Infiltration / Practice overlay
@@ -329,7 +355,33 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
     );
   }
 
-  // Active Room View (Lobby / Objectives / Discussion & Voting / Results)
+  // Full-screen Real-Time 3D Multiplayer Arena during live match (FreeFire-style players + bots + shrinking zone)
+  if (
+    activeRoom &&
+    transportRef.current &&
+    (activeRoom.phase === 'objectives' || activeRoom.phase === 'discussion')
+  ) {
+    const mapInfo =
+      CAMPAIGN_MISSIONS.find((m) => m.id === activeRoom.mapId) ?? CAMPAIGN_MISSIONS[0];
+    return (
+      <MultiplayerArenaView
+        room={activeRoom}
+        baseMission={mapInfo}
+        player={player}
+        transport={transportRef.current}
+        chatMessages={chatMessages}
+        liveWorldRef={liveWorldRef}
+        onLeaveRoom={async () => {
+          await transportRef.current?.leaveRoom(activeRoom.id, player.uid);
+          liveWorldRef.current = { players: {}, zoneRadiusFactor: 1 };
+          setActiveRoom(null);
+        }}
+        onError={(msg) => setError(msg)}
+      />
+    );
+  }
+
+  // Active Room View (Lobby / Results)
   if (activeRoom) {
     const isHost = activeRoom.hostId === player.uid;
     const me = activeRoom.players.find((p) => p.uid === player.uid);
@@ -925,9 +977,9 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
             Multiplayer Lobby
           </h1>
           <p className="text-sm text-slate-400">
-            4–8 player high-security deception rooms across 100 sectors · Transport:{' '}
+            Real-time 3D squad arenas (2–12 players) · +5 shared tasks per operative across Easy/Medium/Hard zones ·{' '}
             {transportMode === 'websocket'
-              ? 'Real-Time WebSocket Server'
+              ? 'Live WebSocket Server'
               : transportMode === 'serverless'
               ? 'Vercel Serverless Sync (Neon)'
               : 'Offline Mode (3D Practice Ready)'}
@@ -1039,13 +1091,13 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-300">Max Players (4–8)</label>
+              <label className="text-xs font-medium text-slate-300">Max Players (2–12)</label>
               <input
                 type="number"
-                min={4}
-                max={8}
+                min={2}
+                max={12}
                 value={maxPlayers}
-                onChange={(e) => setMaxPlayers(Number(e.target.value))}
+                onChange={(e) => setMaxPlayers(Math.min(12, Math.max(2, Number(e.target.value) || 2)))}
                 className="w-full px-3 py-2 rounded-lg bg-[#080c14] border border-slate-700 text-sm text-white font-mono-tabular"
               />
             </div>
@@ -1054,9 +1106,9 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
               <input
                 type="number"
                 min={3}
-                max={15}
+                max={20}
                 value={durationMinutes}
-                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                onChange={(e) => setDurationMinutes(Math.min(20, Math.max(3, Number(e.target.value) || 8)))}
                 className="w-full px-3 py-2 rounded-lg bg-[#080c14] border border-slate-700 text-sm text-white font-mono-tabular"
               />
             </div>
@@ -1101,9 +1153,9 @@ export const MultiplayerLobbyScreen: React.FC<MultiplayerLobbyScreenProps> = ({
               ))}
             </select>
             <p className="text-[11px] text-slate-400 font-mono-tabular">
-              Base: {selectedGuardCount} guards, {selectedMission.cameras.length} cams ·{' '}
-              {selectedTierCfg.label}: +{selectedTierCfg.extraGuards} drone
-              {selectedTierCfg.extraGuards > 1 ? 's' : ''}, +{selectedTierCfg.camerasBonus} extra cams
+              Arena: {expandedPreview.tileGrid[0]?.length ?? 46}×{expandedPreview.tileGrid.length} ·{' '}
+              {maxPlayers * 5} shared tasks at full squad · +{expandedPreview.extraBotsCount ?? 0} Cyber-Bots ·{' '}
+              {expandedPreview.cameras.length} cams (Base: {selectedGuardCount} guards)
             </p>
           </div>
 

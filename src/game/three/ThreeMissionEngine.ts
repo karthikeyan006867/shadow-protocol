@@ -11,12 +11,15 @@ import {
   DifficultyLevel,
   GadgetId,
   GameState,
+  LivePlayerPose,
   MapInteractable,
   Mission,
   Objective,
+  PulseShotEvent,
   PuzzleData,
   SecurityCameraDef,
   Settings,
+  ZoneDifficulty,
 } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
 import { AgentRuntime, createAgentRuntime, stepAgentFSM } from '../ai/AgentFSM';
@@ -36,10 +39,62 @@ import {
   OperativeRig,
   ResearcherRig,
 } from './models';
-import { createTacticalPostShader, createVisionConeShaderMaterial } from './shaders';
+import {
+  createCyberZoneWallShaderMaterial,
+  createTacticalPostShader,
+  createVisionConeShaderMaterial,
+} from './shaders';
 import { getSectorThemeForMission, SectorTheme } from './themes';
 
-export type CameraPreset = 'TACTICAL' | 'CLOSE' | 'DRONE';
+export type CameraPreset = 'TACTICAL' | 'CLOSE' | 'SHOULDER' | 'DRONE';
+
+export interface MinimapSnapshot {
+  cols: number;
+  rows: number;
+  localX: number;
+  localZ: number;
+  localYaw: number;
+  localHp: number;
+  zoneRadiusFactor: number;
+  zoneCenterX: number;
+  zoneCenterZ: number;
+  zoneMaxRadius: number;
+  remotePlayers: Array<{
+    uid: string;
+    username: string;
+    x: number;
+    z: number;
+    hp: number;
+    suitColor: string;
+    eliminated: boolean;
+  }>;
+  bots: Array<{ id: string; x: number; z: number; stunned: boolean; alert: boolean }>;
+  tasks: Array<{ id: string; x: number; z: number; diff: ZoneDifficulty; done: boolean }>;
+  extract?: { x: number; z: number };
+}
+
+export interface MultiplayerEngineHooks {
+  localUid: string;
+  onPoseEmit?: (pose: {
+    x: number;
+    z: number;
+    yaw: number;
+    hp: number;
+    state: 'idle' | 'walk' | 'run' | 'hide' | 'hack' | 'caught';
+    crouching: boolean;
+  }) => void;
+  onTaskComplete?: (task: MapInteractable) => void;
+  onPulseFire?: (shot: {
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+    botId?: string;
+    targetUid?: string;
+    hitKind: 'none' | 'bot' | 'player';
+  }) => void;
+  onMinimapSample?: (snap: MinimapSnapshot) => void;
+}
 
 export interface SceneCallbacks {
   onStateChange: (state: GameState) => void;
@@ -56,6 +111,7 @@ export interface ThreeMissionLaunchConfig {
   suitColor: CosmeticSuitId;
   settings: Settings;
   callbacks: SceneCallbacks;
+  multiplayer?: MultiplayerEngineHooks;
 }
 
 const TILE_SIZE = 2.0;
@@ -103,6 +159,31 @@ interface ActivePingVisual {
   kind: 'HOLO_DECOY' | 'DISTRACTION_BEACON';
   group: THREE.Group;
   ring: THREE.Mesh;
+}
+
+interface RemotePlayerVisual {
+  rig: OperativeRig;
+  haloMesh: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  badgeEl: HTMLDivElement;
+  nameEl: HTMLDivElement;
+  hpFillEl: HTMLDivElement;
+  targetX: number;
+  targetZ: number;
+  targetYaw: number;
+  hp: number;
+  eliminated: boolean;
+  crouching: boolean;
+  username: string;
+  state: string;
+  suitColor: string;
+}
+
+interface PulseTracerVisual {
+  beam: THREE.Mesh;
+  ring: THREE.Mesh;
+  remaining: number;
+  duration: number;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -198,6 +279,16 @@ export class ThreeMissionEngine {
   private interactableRigs = new Map<string, { def: MapInteractable; rig: InteractableRig }>();
   private laserBarriers: LaserBarrierVisual[] = [];
   private activePings: ActivePingVisual[] = [];
+  private remotePlayers = new Map<string, RemotePlayerVisual>();
+  private pulseTracers: PulseTracerVisual[] = [];
+  private seenPulseIds = new Set<string>();
+  private zoneWallMesh: THREE.Mesh | null = null;
+  private zoneWallMat: THREE.ShaderMaterial | null = null;
+  private zoneCenterX = 0;
+  private zoneCenterZ = 0;
+  private zoneMaxRadius = 40;
+  private zoneRadiusFactor = 1;
+  private currentZoneRadiusFactor = 1;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private disposableMats: THREE.Material[] = [];
 
@@ -216,6 +307,14 @@ export class ThreeMissionEngine {
   private discoveredClues: string[] = [];
   private scannedNpcIds = new Set<string>();
   private suspectedDecoyId: string | null = null;
+
+  private localHp = 100;
+  private isCrouching = false;
+  private fireCooldown = 0;
+  private poseEmitAcc = 0;
+  private minimapEmitAcc = 0;
+  private zoneDamageAcc = 0;
+  private outsideZoneWarned = false;
 
   private elapsedSec = 0;
   private remainingSec: number | null = null;
@@ -786,11 +885,131 @@ export class ThreeMissionEngine {
       this.highDetailGroup.add(beam, bar);
     }
 
+    // 3b. Distant Cyber Skyline Monoliths (framing the mega compound with neon vertical fiber strips)
+    const skylinePositions: Array<{ x: number; z: number; h: number; w: number }> = [];
+    const ringPadX = 16;
+    const ringPadZ = 16;
+    for (let x = -ringPadX; x <= worldW + ringPadX; x += 11) {
+      const idx = Math.abs(Math.round(x));
+      skylinePositions.push({ x, z: -ringPadZ - (idx % 9), h: 16 + ((idx * 7) % 24), w: 4.5 + (idx % 3) });
+      skylinePositions.push({ x, z: worldD + ringPadZ + ((idx * 3) % 9), h: 14 + ((idx * 11) % 26), w: 4.5 + ((idx + 1) % 3) });
+    }
+    for (let z = -6; z <= worldD + 6; z += 11) {
+      const idx = Math.abs(Math.round(z));
+      skylinePositions.push({ x: -ringPadX - (idx % 9), z, h: 18 + ((idx * 13) % 22), w: 4.5 + (idx % 3) });
+      skylinePositions.push({ x: worldW + ringPadX + ((idx * 5) % 9), z, h: 15 + ((idx * 9) % 24), w: 4.5 + ((idx + 1) % 3) });
+    }
+    if (skylinePositions.length > 0) {
+      const towerGeo = new THREE.BoxGeometry(1, 1, 1);
+      const fiberGeo = new THREE.BoxGeometry(0.18, 0.85, 1.04);
+      this.disposableGeos.push(towerGeo, fiberGeo);
+      const towerMat = new THREE.MeshStandardMaterial({
+        color: 0x0b1222,
+        roughness: 0.72,
+        metalness: 0.55,
+      });
+      const fiberMat = new THREE.MeshBasicMaterial({
+        color: this.theme.rimLightHex,
+        transparent: true,
+        opacity: 0.42,
+      });
+      this.disposableMats.push(towerMat, fiberMat);
+      const towerMesh = new THREE.InstancedMesh(towerGeo, towerMat, skylinePositions.length);
+      const fiberMesh = new THREE.InstancedMesh(fiberGeo, fiberMat, skylinePositions.length);
+      skylinePositions.forEach((p, i) => {
+        dummy.position.set(p.x, p.h / 2 - 0.5, p.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(p.w, p.h, p.w);
+        dummy.updateMatrix();
+        towerMesh.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(p.x, p.h * 0.45, p.z);
+        dummy.scale.set(1, p.h, p.w);
+        dummy.updateMatrix();
+        fiberMesh.setMatrixAt(i, dummy.matrix);
+      });
+      towerMesh.computeBoundingSphere();
+      fiberMesh.computeBoundingSphere();
+      this.scene.add(towerMesh, fiberMesh);
+    }
+
+    // 3c. EASY / MEDIUM / HARD Cyber Zone Floor Decals (when mission defines zones)
+    if (this.mission.zones && this.mission.zones.length > 0) {
+      const zoneColor: Record<ZoneDifficulty, number> = {
+        EASY: 0x10b981,
+        MEDIUM: 0xf59e0b,
+        HARD: 0xf43f5e,
+      };
+      for (const z of this.mission.zones) {
+        const zw = (z.x2 - z.x1) * TILE_SIZE;
+        const zd = (z.y2 - z.y1) * TILE_SIZE;
+        const cx = ((z.x1 + z.x2) / 2) * TILE_SIZE;
+        const cz = ((z.y1 + z.y2) / 2) * TILE_SIZE;
+        const col = zoneColor[z.difficulty];
+
+        const washGeo = new THREE.PlaneGeometry(zw - 0.25, zd - 0.25);
+        const washMat = new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: z.difficulty === 'HARD' ? 0.085 : 0.05,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+        this.disposableGeos.push(washGeo);
+        this.disposableMats.push(washMat);
+        const wash = new THREE.Mesh(washGeo, washMat);
+        wash.rotation.x = -Math.PI / 2;
+        wash.position.set(cx, 0.012, cz);
+        this.scene.add(wash);
+
+        // Crisp glowing zone border frame
+        const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(zw - 0.2, 0.04, zd - 0.2));
+        const borderMat = new THREE.LineBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.42,
+        });
+        this.disposableGeos.push(borderGeo);
+        this.disposableMats.push(borderMat);
+        const border = new THREE.LineSegments(borderGeo, borderMat);
+        border.position.set(cx, 0.03, cz);
+        this.scene.add(border);
+      }
+    }
+
+    // 3d. Shrinking GLSL Cyber Safe-Zone Wall (multiplayer arena mode)
+    this.zoneCenterX = worldW / 2;
+    this.zoneCenterZ = worldD / 2;
+    this.zoneMaxRadius = Math.hypot(worldW, worldD) * 0.56;
+    if (this.config.multiplayer) {
+      const wallGeo = new THREE.CylinderGeometry(1, 1, 7.5, 64, 1, true);
+      this.zoneWallMat = createCyberZoneWallShaderMaterial(0x22d3ee);
+      this.disposableGeos.push(wallGeo);
+      this.disposableMats.push(this.zoneWallMat);
+      this.zoneWallMesh = new THREE.Mesh(wallGeo, this.zoneWallMat);
+      this.zoneWallMesh.position.set(this.zoneCenterX, 3.65, this.zoneCenterZ);
+      this.zoneWallMesh.scale.set(this.zoneMaxRadius, 1, this.zoneMaxRadius);
+      this.zoneWallMesh.renderOrder = 4;
+      this.scene.add(this.zoneWallMesh);
+    }
+
     // Interactable terminals, shards, switches, clues, extraction pad
     for (const item of this.mission.interactables) {
       if (item.type === 'door') continue;
       const rig = createInteractableModel(item.type, item.isSecondary, this.mats);
       rig.root.position.set((item.x + 0.5) * TILE_SIZE, 0, (item.y + 0.5) * TILE_SIZE);
+      if (item.isSharedTask && item.zoneDifficulty && rig.accentMat) {
+        const taskCol =
+          item.zoneDifficulty === 'HARD'
+            ? 0xf43f5e
+            : item.zoneDifficulty === 'MEDIUM'
+            ? 0xf59e0b
+            : 0x34d399;
+        rig.accentMat.color.setHex(taskCol);
+        rig.accentMat.emissive.setHex(taskCol);
+        rig.holoMat?.uniforms.uColor.value.setHex(taskCol);
+      }
       this.scene.add(rig.root);
       this.interactableRigs.set(item.id, { def: item, rig });
     }
@@ -1061,6 +1280,10 @@ export class ThreeMissionEngine {
       this.triggerGadget('SECURITY_TOOL');
     } else if (code === 'KeyC') {
       this.cycleCameraPreset();
+    } else if (code === 'KeyF' && this.config.multiplayer) {
+      this.triggerFirePulse();
+    } else if (code === 'KeyX') {
+      this.setCrouching(!this.isCrouching);
     }
   };
 
@@ -1199,7 +1422,9 @@ export class ThreeMissionEngine {
   }
 
   public cycleCameraPreset(): void {
-    const order: CameraPreset[] = ['TACTICAL', 'CLOSE', 'DRONE'];
+    const order: CameraPreset[] = this.config.multiplayer
+      ? ['TACTICAL', 'SHOULDER', 'CLOSE', 'DRONE']
+      : ['TACTICAL', 'CLOSE', 'SHOULDER', 'DRONE'];
     const next = order[(order.indexOf(this.cameraPreset) + 1) % order.length];
     this.setCameraPreset(next);
     this.config.callbacks.onToast(`3D Camera View: ${next}`, 'info');
@@ -1222,6 +1447,258 @@ export class ThreeMissionEngine {
 
   public setSprinting(sprinting: boolean): void {
     this.touchSprinting = sprinting;
+  }
+
+  public setCrouching(crouching: boolean): void {
+    this.isCrouching = crouching;
+  }
+
+  public setZoneRadiusFactor(factor: number): void {
+    this.zoneRadiusFactor = THREE.MathUtils.clamp(factor, 0.42, 1.0);
+  }
+
+  public syncSharedTasksCompleted(taskIds: string[]): void {
+    for (const id of taskIds) {
+      this.completedInteractables.add(id);
+    }
+  }
+
+  public syncStunnedBots(stunnedBots: Record<string, number>): void {
+    const now = Date.now();
+    for (const ag of this.agentVisuals) {
+      if (ag.kind !== 'GUARD') continue;
+      const until = stunnedBots[ag.runtime.def.id];
+      if (until && until > now) {
+        ag.runtime.disabledTimer = Math.max(ag.runtime.disabledTimer, (until - now) / 1000);
+      }
+    }
+  }
+
+  public syncRemotePlayers(players: Record<string, LivePlayerPose>, localUid: string): void {
+    // Update local HP from authoritative server copy if present
+    const selfPose = players[localUid];
+    if (selfPose && Number.isFinite(selfPose.hp)) {
+      this.localHp = selfPose.hp;
+    }
+
+    const activeUids = new Set<string>();
+    for (const [uid, pose] of Object.entries(players)) {
+      if (uid === localUid) continue;
+      activeUids.add(uid);
+      let entry = this.remotePlayers.get(uid);
+      const resolvedHex = `#${(SUIT_COLOR_HEX[pose.suitColor] ?? 0x22d3ee).toString(16).padStart(6, '0')}`;
+      const isEliminated = pose.hp <= 0;
+      if (!entry) {
+        const rig = createOperativeModel(this.mats);
+        rig.root.position.set(pose.x, 0, pose.z);
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: resolvedHex,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+        });
+        const haloGeo = new THREE.RingGeometry(0.55, 0.68, 28);
+        const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+        haloMesh.rotation.x = -Math.PI / 2;
+        haloMesh.position.y = 0.04;
+        rig.root.add(haloMesh);
+        this.disposableGeos.push(haloGeo);
+        this.disposableMats.push(haloMat);
+        this.scene.add(rig.root);
+
+        const badgeEl = document.createElement('div');
+        badgeEl.style.cssText =
+          'position:absolute;top:0;left:0;display:none;transform:translate(-50%,-100%);padding:3px 7px;border-radius:6px;background:rgba(5,9,17,0.9);border:1px solid rgba(56,189,248,0.45);color:#f8fafc;font-family:JetBrains Mono,monospace;font-size:11px;white-space:nowrap;min-width:68px;text-align:center;';
+        const nameEl = document.createElement('div');
+        nameEl.style.cssText = 'font-weight:700;line-height:1.1;margin-bottom:2px;';
+        const hpWrap = document.createElement('div');
+        hpWrap.style.cssText =
+          'width:100%;height:3px;border-radius:2px;background:rgba(51,65,85,0.85);overflow:hidden;';
+        const hpFillEl = document.createElement('div');
+        hpFillEl.style.cssText = 'height:100%;background:#34d399;width:100%;';
+        hpWrap.appendChild(hpFillEl);
+        badgeEl.appendChild(nameEl);
+        badgeEl.appendChild(hpWrap);
+        this.overlayLayer.appendChild(badgeEl);
+
+        entry = {
+          rig,
+          haloMesh,
+          haloMat,
+          badgeEl,
+          nameEl,
+          hpFillEl,
+          targetX: pose.x,
+          targetZ: pose.z,
+          targetYaw: pose.yaw,
+          hp: pose.hp,
+          eliminated: isEliminated,
+          crouching: pose.crouching,
+          username: pose.username,
+          state: pose.state,
+          suitColor: resolvedHex,
+        };
+        this.remotePlayers.set(uid, entry);
+      }
+
+      entry.targetX = pose.x;
+      entry.targetZ = pose.z;
+      entry.targetYaw = pose.yaw;
+      entry.hp = pose.hp;
+      entry.eliminated = isEliminated;
+      entry.crouching = pose.crouching;
+      entry.username = pose.username;
+      entry.state = pose.state;
+      if (entry.suitColor !== resolvedHex) {
+        entry.suitColor = resolvedHex;
+        entry.haloMat.color.set(resolvedHex);
+      }
+    }
+
+    // Remove disconnected players cleanly
+    for (const [uid, entry] of this.remotePlayers.entries()) {
+      if (!activeUids.has(uid)) {
+        this.scene.remove(entry.rig.root);
+        entry.badgeEl.remove();
+        this.remotePlayers.delete(uid);
+      }
+    }
+  }
+
+  private spawnPulseTracerVisual(x1: number, z1: number, x2: number, z2: number, colorHex: number): void {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.max(0.4, Math.hypot(dx, dz));
+    const beamGeo = new THREE.CylinderGeometry(0.045, 0.045, len, 6);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.set((x1 + x2) / 2, 1.05, (z1 + z2) / 2);
+    beam.rotation.z = Math.PI / 2;
+    beam.rotation.y = -Math.atan2(dz, dx);
+    this.scene.add(beam);
+
+    const ringGeo = new THREE.RingGeometry(0.18, 0.34, 20);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x2, 0.14, z2);
+    this.scene.add(ring);
+
+    this.pulseTracers.push({ beam, ring, remaining: 0.28, duration: 0.28 });
+  }
+
+  public spawnRemotePulses(pulses: PulseShotEvent[]): void {
+    for (const p of pulses) {
+      if (this.seenPulseIds.has(p.id)) continue;
+      this.seenPulseIds.add(p.id);
+      if (this.seenPulseIds.size > 80) {
+        const first = this.seenPulseIds.values().next().value;
+        if (first) this.seenPulseIds.delete(first);
+      }
+      if (p.senderUid === this.config.multiplayer?.localUid) continue;
+      const col = p.hitKind === 'player' ? 0xf43f5e : p.hitKind === 'bot' ? 0xf59e0b : 0x22d3ee;
+      this.spawnPulseTracerVisual(p.x1, p.z1, p.x2, p.z2, col);
+    }
+  }
+
+  public triggerFirePulse(): void {
+    if (this.isPaused || this.isFinished || this.fireCooldown > 0) return;
+    if (!this.config.multiplayer) return;
+    this.fireCooldown = 0.48;
+
+    const range = 13.5;
+    const halfCone = 0.52;
+    const fx = Math.cos(this.playerFacingRad);
+    const fz = Math.sin(this.playerFacingRad);
+
+    let hitKind: 'none' | 'bot' | 'player' = 'none';
+    let botId: string | undefined;
+    let targetUid: string | undefined;
+    let bestDist = range;
+    let endX = this.playerPos.x + fx * range;
+    let endZ = this.playerPos.y + fz * range;
+
+    // Check patrolling Cyber-Bots in forward cone
+    for (const ag of this.agentVisuals) {
+      if (ag.kind !== 'GUARD' || ag.runtime.disabledTimer > 0) continue;
+      const dx = ag.runtime.x - this.playerPos.x;
+      const dz = ag.runtime.y - this.playerPos.y;
+      const dist = Math.hypot(dx, dz);
+      if (dist > bestDist || dist < 0.2) continue;
+      const diff = Math.abs(
+        Math.atan2(
+          Math.sin(Math.atan2(dz, dx) - this.playerFacingRad),
+          Math.cos(Math.atan2(dz, dx) - this.playerFacingRad)
+        )
+      );
+      if (diff <= halfCone) {
+        bestDist = dist;
+        hitKind = 'bot';
+        botId = ag.runtime.def.id;
+        targetUid = undefined;
+        endX = ag.runtime.x;
+        endZ = ag.runtime.y;
+      }
+    }
+
+    // Check real remote players in forward cone
+    for (const [uid, rp] of this.remotePlayers.entries()) {
+      if (rp.eliminated) continue;
+      const dx = rp.rig.root.position.x - this.playerPos.x;
+      const dz = rp.rig.root.position.z - this.playerPos.y;
+      const dist = Math.hypot(dx, dz);
+      if (dist > bestDist || dist < 0.2) continue;
+      const diff = Math.abs(
+        Math.atan2(
+          Math.sin(Math.atan2(dz, dx) - this.playerFacingRad),
+          Math.cos(Math.atan2(dz, dx) - this.playerFacingRad)
+        )
+      );
+      if (diff <= halfCone) {
+        bestDist = dist;
+        hitKind = 'player';
+        targetUid = uid;
+        botId = undefined;
+        endX = rp.rig.root.position.x;
+        endZ = rp.rig.root.position.z;
+      }
+    }
+
+    // Immediate local bot stun feedback
+    if (hitKind === 'bot' && botId) {
+      const ag = this.agentVisuals.find((a) => a.runtime.def.id === botId);
+      if (ag) ag.runtime.disabledTimer = Math.max(ag.runtime.disabledTimer, 6);
+      this.config.callbacks.onToast('EMP pulse stunned Cyber-Bot (6s)!', 'success');
+    } else if (hitKind === 'player') {
+      this.config.callbacks.onToast('EMP pulse struck target operative!', 'warn');
+    }
+
+    const col = hitKind === 'player' ? 0xf43f5e : hitKind === 'bot' ? 0xf59e0b : 0x22d3ee;
+    this.spawnPulseTracerVisual(this.playerPos.x, this.playerPos.y, endX, endZ, col);
+    audioEngine.playGadget('SECURITY_TOOL');
+    this.vibrate(14);
+    this.config.multiplayer.onPulseFire?.({
+      x1: this.playerPos.x,
+      z1: this.playerPos.y,
+      x2: endX,
+      z2: endZ,
+      botId,
+      targetUid,
+      hitKind,
+    });
   }
 
   public setPaused(paused: boolean): void {
@@ -1380,9 +1857,17 @@ export class ThreeMissionEngine {
   public completePuzzle(interactableId: string): void {
     if (this.completedInteractables.has(interactableId)) return;
     this.completedInteractables.add(interactableId);
-    this.advanceObjective('puzzle', interactableId);
+    const def = this.mission.interactables.find((i) => i.id === interactableId);
+    if (def?.isSharedTask && this.config.multiplayer) {
+      this.config.multiplayer.onTaskComplete?.(def);
+    } else {
+      this.advanceObjective('puzzle', interactableId);
+    }
     audioEngine.playObjectiveComplete();
-    this.config.callbacks.onToast('Terminal decryption complete.', 'success');
+    this.config.callbacks.onToast(
+      def?.isSharedTask ? `${def.label} uploaded to squad!` : 'Terminal decryption complete.',
+      'success'
+    );
     this.emitState();
   }
 
@@ -1436,7 +1921,10 @@ export class ThreeMissionEngine {
     this.vibrate(22);
 
     const isSecondary = Boolean(item.isSecondary);
-    if (item.type === 'switch') {
+    if (item.isSharedTask && this.config.multiplayer) {
+      this.config.multiplayer.onTaskComplete?.(item);
+      this.config.callbacks.onToast(`${item.label} synced to squad!`, 'success');
+    } else if (item.type === 'switch') {
       if (item.linkedId) this.openDoors.add(item.linkedId);
       this.advanceObjective('switch', item.id, isSecondary);
       this.config.callbacks.onToast(`${item.label} activated — barrier unlocked.`, 'success');
@@ -1583,6 +2071,26 @@ export class ThreeMissionEngine {
     if (this.scannerPulseTimer > 0) this.scannerPulseTimer = Math.max(0, this.scannerPulseTimer - dt);
     if (this.interactHoldTimer > 0) this.interactHoldTimer = Math.max(0, this.interactHoldTimer - dt);
     if (this.disabledTimer > 0) this.disabledTimer = Math.max(0, this.disabledTimer - dt);
+    if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+
+    for (let i = this.pulseTracers.length - 1; i >= 0; i--) {
+      const tr = this.pulseTracers[i];
+      tr.remaining -= dt;
+      if (tr.remaining <= 0) {
+        this.scene.remove(tr.beam, tr.ring);
+        tr.beam.geometry.dispose();
+        (tr.beam.material as THREE.Material).dispose();
+        tr.ring.geometry.dispose();
+        (tr.ring.material as THREE.Material).dispose();
+        this.pulseTracers.splice(i, 1);
+      } else {
+        const t = tr.remaining / tr.duration;
+        (tr.beam.material as THREE.MeshBasicMaterial).opacity = t * 0.92;
+        (tr.ring.material as THREE.MeshBasicMaterial).opacity = t * 0.85;
+        const s = 1 + (1 - t) * 3.8;
+        tr.ring.scale.set(s, s, 1);
+      }
+    }
 
     for (let i = this.activePings.length - 1; i >= 0; i--) {
       const p = this.activePings[i];
@@ -1602,15 +2110,40 @@ export class ThreeMissionEngine {
     // Move Player
     this.updatePlayerMovement(dt);
 
-    // Auto-extract when primary objectives complete
-    const ext = this.mission.interactables.find((i) => i.type === 'extract');
-    if (ext && this.areNonExtractPrimaryObjectivesDone()) {
-      const ex = (ext.x + 0.5) * TILE_SIZE;
-      const ez = (ext.y + 0.5) * TILE_SIZE;
-      if (Math.hypot(this.playerPos.x - ex, this.playerPos.y - ez) < TILE_SIZE * 0.65) {
-        this.advanceObjective('extract', ext.id);
-        this.finishMission(true);
-        return;
+    // Shrinking cyber safe-zone check in multiplayer mode
+    if (this.config.multiplayer) {
+      const zoneRadius = this.zoneMaxRadius * this.currentZoneRadiusFactor;
+      const distCenter = Math.hypot(
+        this.playerPos.x - this.zoneCenterX,
+        this.playerPos.y - this.zoneCenterZ
+      );
+      if (distCenter > zoneRadius) {
+        if (!this.outsideZoneWarned) {
+          this.outsideZoneWarned = true;
+          this.config.callbacks.onToast('WARNING: Outside safe cyber perimeter! Move inward.', 'danger');
+        }
+        this.zoneDamageAcc += dt;
+        if (this.zoneDamageAcc >= 1.2) {
+          this.zoneDamageAcc = 0;
+          this.localHp = Math.max(5, this.localHp - 4);
+        }
+      } else {
+        this.outsideZoneWarned = false;
+        this.zoneDamageAcc = 0;
+      }
+    }
+
+    // Auto-extract when primary objectives complete (campaign / non-MP only)
+    if (!this.config.multiplayer) {
+      const ext = this.mission.interactables.find((i) => i.type === 'extract');
+      if (ext && this.areNonExtractPrimaryObjectivesDone()) {
+        const ex = (ext.x + 0.5) * TILE_SIZE;
+        const ez = (ext.y + 0.5) * TILE_SIZE;
+        if (Math.hypot(this.playerPos.x - ex, this.playerPos.y - ez) < TILE_SIZE * 0.65) {
+          this.advanceObjective('extract', ext.id);
+          this.finishMission(true);
+          return;
+        }
       }
     }
 
@@ -1633,6 +2166,7 @@ export class ThreeMissionEngine {
     let spottedThisFrame = false;
 
     for (const ag of this.agentVisuals) {
+      const stealthRangeMult = this.isCrouching ? 0.68 : 1.0;
       const seesPlayer =
         !inSpawnGrace &&
         ag.kind === 'GUARD' &&
@@ -1641,7 +2175,7 @@ export class ThreeMissionEngine {
           ag.runtime.x,
           ag.runtime.y,
           ag.runtime.angleRad,
-          ag.runtime.def.visionRange * TILE_SIZE,
+          ag.runtime.def.visionRange * TILE_SIZE * stealthRangeMult,
           THREE.MathUtils.degToRad(ag.runtime.def.visionAngleDeg),
           this.playerPos.x,
           this.playerPos.y
@@ -1662,6 +2196,7 @@ export class ThreeMissionEngine {
     }
 
     if (!inSpawnGrace) {
+      const camStealthMult = this.isCrouching ? 0.72 : 1.0;
       for (const cam of this.cameraUnits) {
         if (cam.disabledTimer > 0) continue;
         if (
@@ -1669,7 +2204,7 @@ export class ThreeMissionEngine {
             cam.worldX,
             cam.worldZ,
             cam.currentAngleRad,
-            cam.def.rangeTiles * TILE_SIZE,
+            cam.def.rangeTiles * TILE_SIZE * camStealthMult,
             THREE.MathUtils.degToRad(44),
             this.playerPos.x,
             this.playerPos.y
@@ -1690,7 +2225,10 @@ export class ThreeMissionEngine {
         this.config.difficulty === 'EASY' ? 42 : this.config.difficulty === 'HARD' ? 76 : 58;
       this.alertLevel = Math.min(100, this.alertLevel + rate * dt);
       this.characterState = 'DETECTED';
-      if (this.alertLevel >= 100) {
+      if (this.config.multiplayer) {
+        // In real-time MP arena, bots drain HP instead of kicking the player from the live squad
+        this.localHp = Math.max(5, this.localHp - 10 * dt);
+      } else if (this.alertLevel >= 100) {
         this.failureReason = 'Security lockdown triggered — operative signal compromised.';
         this.finishMission(false);
         return;
@@ -1699,6 +2237,79 @@ export class ThreeMissionEngine {
       this.alertLevel = Math.max(0, this.alertLevel - 22 * dt);
     }
     this.wasDetectedLastFrame = spottedThisFrame;
+
+    // Stream local player pose (~15 Hz) and minimap snapshot (~8 Hz) in MP mode
+    if (this.config.multiplayer) {
+      this.poseEmitAcc += dt;
+      if (this.poseEmitAcc >= 0.068) {
+        this.poseEmitAcc = 0;
+        const mappedState: 'idle' | 'walk' | 'run' | 'hide' | 'hack' | 'caught' =
+          this.characterState === 'RUNNING'
+            ? 'run'
+            : this.characterState === 'WALKING'
+            ? 'walk'
+            : this.characterState === 'INTERACTING'
+            ? 'hack'
+            : this.characterState === 'DETECTED'
+            ? 'caught'
+            : this.isCrouching
+            ? 'hide'
+            : 'idle';
+        this.config.multiplayer.onPoseEmit?.({
+          x: Number(this.playerPos.x.toFixed(2)),
+          z: Number(this.playerPos.y.toFixed(2)),
+          yaw: Number(this.playerFacingRad.toFixed(3)),
+          hp: Math.round(this.localHp),
+          state: mappedState,
+          crouching: this.isCrouching,
+        });
+      }
+      this.minimapEmitAcc += dt;
+      if (this.minimapEmitAcc >= 0.12 && this.config.multiplayer.onMinimapSample) {
+        this.minimapEmitAcc = 0;
+        const extDef = this.mission.interactables.find((i) => i.type === 'extract');
+        this.config.multiplayer.onMinimapSample({
+          cols: this.mission.tileGrid[0]?.length ?? 40,
+          rows: this.mission.tileGrid.length,
+          localX: this.playerPos.x / TILE_SIZE,
+          localZ: this.playerPos.y / TILE_SIZE,
+          localYaw: this.playerFacingRad,
+          localHp: Math.round(this.localHp),
+          zoneRadiusFactor: this.currentZoneRadiusFactor,
+          zoneCenterX: this.zoneCenterX / TILE_SIZE,
+          zoneCenterZ: this.zoneCenterZ / TILE_SIZE,
+          zoneMaxRadius: this.zoneMaxRadius / TILE_SIZE,
+          remotePlayers: Array.from(this.remotePlayers.entries()).map(([uid, rp]) => ({
+            uid,
+            username: rp.username,
+            x: rp.rig.root.position.x / TILE_SIZE,
+            z: rp.rig.root.position.z / TILE_SIZE,
+            hp: rp.hp,
+            suitColor: rp.suitColor,
+            eliminated: rp.eliminated,
+          })),
+          bots: this.agentVisuals
+            .filter((a) => a.kind === 'GUARD')
+            .map((a) => ({
+              id: a.runtime.def.id,
+              x: a.runtime.x / TILE_SIZE,
+              z: a.runtime.y / TILE_SIZE,
+              stunned: a.runtime.disabledTimer > 0,
+              alert: a.runtime.state === 'FOLLOW',
+            })),
+          tasks: this.mission.interactables
+            .filter((i) => i.isSharedTask)
+            .map((i) => ({
+              id: i.id,
+              x: i.x + 0.5,
+              z: i.y + 0.5,
+              diff: i.zoneDifficulty ?? 'EASY',
+              done: this.completedInteractables.has(i.id),
+            })),
+          extract: extDef ? { x: extDef.x + 0.5, z: extDef.y + 0.5 } : undefined,
+        });
+      }
+    }
 
     // Throttled HUD sync (~10Hz)
     this.hudSyncAccumulator += dt;
@@ -1786,7 +2397,16 @@ export class ThreeMissionEngine {
     this.operativeRig.rightLeg.rotation.x = -swing;
     this.operativeRig.leftArm.rotation.x = -swing * 0.7;
     this.operativeRig.rightArm.rotation.x = swing * 0.7;
-    this.operativeRig.bodyGroup.position.y = moving ? Math.abs(Math.sin(this.elapsedSec * strideFreq)) * 0.07 : 0;
+    const targetScaleY = this.isCrouching ? 0.72 : 1.0;
+    this.operativeRig.bodyGroup.scale.y = THREE.MathUtils.damp(
+      this.operativeRig.bodyGroup.scale.y,
+      targetScaleY,
+      14,
+      dt
+    );
+    this.operativeRig.bodyGroup.position.y = moving
+      ? Math.abs(Math.sin(this.elapsedSec * strideFreq)) * 0.07
+      : 0;
 
     const boostActive = (this.activeGadgets.KINETIC_BOOST ?? 0) > 0;
     this.operativeRig.boostRing.visible = boostActive;
@@ -2008,15 +2628,76 @@ export class ThreeMissionEngine {
         true;
     }
 
+    // 8c. Real-time remote multiplayer operatives & shrinking cyber safe-zone wall
+    for (const rp of this.remotePlayers.values()) {
+      rp.rig.root.visible = !rp.eliminated;
+      if (rp.eliminated) continue;
+      rp.rig.root.position.x = THREE.MathUtils.damp(rp.rig.root.position.x, rp.targetX, 11, dt);
+      rp.rig.root.position.z = THREE.MathUtils.damp(rp.rig.root.position.z, rp.targetZ, 11, dt);
+      const tgtRotY = Math.PI / 2 - rp.targetYaw;
+      const rDiff = Math.atan2(
+        Math.sin(tgtRotY - rp.rig.root.rotation.y),
+        Math.cos(tgtRotY - rp.rig.root.rotation.y)
+      );
+      rp.rig.root.rotation.y += rDiff * Math.min(1, 12 * dt);
+
+      const upperState = String(rp.state || '').toUpperCase();
+      const isMoving = upperState === 'WALK' || upperState === 'WALKING' || upperState === 'RUN' || upperState === 'RUNNING';
+      const isRunning = upperState === 'RUN' || upperState === 'RUNNING';
+      const freq = isRunning ? 14 : 9.5;
+      const amp = isMoving ? (isRunning ? 0.52 : 0.34) : 0;
+      const sw = Math.sin(this.elapsedSec * freq + rp.targetX) * amp;
+      rp.rig.leftLeg.rotation.x = sw;
+      rp.rig.rightLeg.rotation.x = -sw;
+      rp.rig.leftArm.rotation.x = -sw * 0.7;
+      rp.rig.rightArm.rotation.x = sw * 0.7;
+      rp.rig.bodyGroup.scale.y = THREE.MathUtils.damp(
+        rp.rig.bodyGroup.scale.y,
+        rp.crouching ? 0.72 : 1.0,
+        12,
+        dt
+      );
+      rp.haloMesh.scale.setScalar(1 + Math.sin(this.elapsedSec * 4) * 0.04);
+    }
+
+    if (this.zoneWallMesh && this.zoneWallMat) {
+      this.currentZoneRadiusFactor = THREE.MathUtils.damp(
+        this.currentZoneRadiusFactor,
+        this.zoneRadiusFactor,
+        2.5,
+        dt
+      );
+      const r = this.zoneMaxRadius * this.currentZoneRadiusFactor;
+      this.zoneWallMesh.scale.set(r, 1, r);
+      this.zoneWallMat.uniforms.uTime.value = this.elapsedSec;
+      this.zoneWallMat.uniforms.uDanger.value = THREE.MathUtils.clamp(
+        (1 - this.currentZoneRadiusFactor) * 1.85,
+        0,
+        1
+      );
+    }
+
     // 9. Smooth Damped 3D Camera Rig
     this.updateCameraTransform(dt);
   }
 
   private updateCameraTransform(dt: number): void {
     const presetDist =
-      this.cameraPreset === 'CLOSE' ? 8.2 : this.cameraPreset === 'DRONE' ? 21.0 : 13.8;
+      this.cameraPreset === 'SHOULDER'
+        ? 6.6
+        : this.cameraPreset === 'CLOSE'
+        ? 8.2
+        : this.cameraPreset === 'DRONE'
+        ? 21.0
+        : 13.8;
     const presetPitch =
-      this.cameraPreset === 'CLOSE' ? 0.56 : this.cameraPreset === 'DRONE' ? 1.32 : 0.92;
+      this.cameraPreset === 'SHOULDER'
+        ? 0.34
+        : this.cameraPreset === 'CLOSE'
+        ? 0.56
+        : this.cameraPreset === 'DRONE'
+        ? 1.32
+        : 0.92;
 
     this.cameraYaw = THREE.MathUtils.damp(this.cameraYaw, this.targetYaw, 10, dt);
     this.zoomFactor = THREE.MathUtils.damp(this.zoomFactor, this.targetZoom, 10, dt);
@@ -2027,6 +2708,9 @@ export class ThreeMissionEngine {
 
     const horiz = Math.cos(this.currentPitch) * this.currentDist;
     const height = Math.sin(this.currentPitch) * this.currentDist;
+    const shoulderOffset = this.cameraPreset === 'SHOULDER' ? 0.85 : 0;
+    const rightX = Math.cos(this.cameraYaw) * shoulderOffset;
+    const rightZ = -Math.sin(this.cameraYaw) * shoulderOffset;
 
     // Subtle micro camera shake while detected (respecting reducedMotion)
     let shakeX = 0;
@@ -2038,11 +2722,15 @@ export class ThreeMissionEngine {
     }
 
     this.camera.position.set(
-      this.camFocusX + Math.sin(this.cameraYaw) * horiz + shakeX,
-      height,
-      this.camFocusZ + Math.cos(this.cameraYaw) * horiz + shakeZ
+      this.camFocusX + Math.sin(this.cameraYaw) * horiz + rightX + shakeX,
+      height + (this.cameraPreset === 'SHOULDER' ? 0.75 : 0),
+      this.camFocusZ + Math.cos(this.cameraYaw) * horiz + rightZ + shakeZ
     );
-    this.camera.lookAt(this.camFocusX, 0.75, this.camFocusZ);
+    this.camera.lookAt(
+      this.camFocusX + rightX * 0.65,
+      this.cameraPreset === 'SHOULDER' ? 1.15 : 0.75,
+      this.camFocusZ + rightZ * 0.65
+    );
   }
 
   private updateVisionConeGeometry(
@@ -2151,6 +2839,28 @@ export class ThreeMissionEngine {
       ag.badgeEl.style.color = color;
       ag.badgeEl.style.left = `${pt.x.toFixed(1)}px`;
       ag.badgeEl.style.top = `${pt.y.toFixed(1)}px`;
+    }
+
+    // Real remote player nameplates + HP bars (zero privateRole leak!)
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.eliminated) {
+        rp.badgeEl.style.display = 'none';
+        continue;
+      }
+      const pt = projectToScreen(rp.rig.root.position.x, 2.08, rp.rig.root.position.z);
+      if (!pt) {
+        rp.badgeEl.style.display = 'none';
+        continue;
+      }
+      rp.badgeEl.style.display = 'block';
+      rp.badgeEl.style.left = `${pt.x.toFixed(1)}px`;
+      rp.badgeEl.style.top = `${pt.y.toFixed(1)}px`;
+      rp.badgeEl.style.borderColor = rp.suitColor;
+      rp.nameEl.textContent = rp.username;
+      rp.nameEl.style.color = rp.suitColor;
+      const pct = Math.max(0, Math.min(100, Math.round(rp.hp)));
+      rp.hpFillEl.style.width = `${pct}%`;
+      rp.hpFillEl.style.background = pct <= 30 ? '#f43f5e' : pct <= 65 ? '#f59e0b' : '#34d399';
     }
 
     // Contextual [E] Interaction prompt above player
@@ -2362,6 +3072,19 @@ export class ThreeMissionEngine {
         }
       }
     });
+
+    for (const tr of this.pulseTracers) {
+      this.scene.remove(tr.beam, tr.ring);
+      tr.beam.geometry.dispose();
+      (tr.beam.material as THREE.Material).dispose();
+      tr.ring.geometry.dispose();
+      (tr.ring.material as THREE.Material).dispose();
+    }
+    this.pulseTracers = [];
+    for (const rp of this.remotePlayers.values()) {
+      rp.badgeEl.remove();
+    }
+    this.remotePlayers.clear();
 
     this.disposableGeos.forEach((g) => g.dispose());
     this.disposableMats.forEach((m) => m.dispose());

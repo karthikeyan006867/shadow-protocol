@@ -2,13 +2,15 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #080c14;
-  --bg-surface: #0e1422;
-  --bg-elevated: #141c2f;
-  --border-hairline: rgba(148, 163, 184, 0.14);
-  --accent-primary: #3b82f6;
-  --accent-cyan: #06b6d4;
-  --accent-violet: #7c3aed;
+  --bg-canvas: #050911;
+  --bg-surface: #0b111e;
+  --bg-elevated: #11192b;
+  --border-hairline: rgba(56, 189, 248, 0.16);
+  --accent-primary: #2563eb;
+  --accent-cyan: #22d3ee;
+  --accent-violet: #8b5cf6;
+  --accent-crimson: #f43f5e;
+  --accent-emerald: #34d399;
 }
 
 @layer base {
@@ -50,12 +52,29 @@
   padding-top: env(safe-area-inset-top);
 }
 
-/* Subtle tactical grid backdrop */
+/* Deep obsidian cyber tactical grid backdrop */
 .bg-tactical-grid {
+  background-color: var(--bg-canvas);
   background-image:
-    linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
-  background-size: 40px 40px;
+    radial-gradient(ellipse 70% 45% at 50% 0%, rgba(34, 211, 238, 0.08), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 90% 90%, rgba(139, 92, 246, 0.07), transparent 70%),
+    linear-gradient(to right, rgba(34, 211, 238, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+}
+
+.cyber-panel {
+  background: linear-gradient(180deg, rgba(14, 22, 38, 0.94) 0%, rgba(8, 13, 24, 0.96) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(125, 211, 252, 0.09),
+    0 12px 32px rgba(2, 6, 23, 0.45);
+}
+
+.cyber-hud-chip {
+  background: rgba(6, 11, 22, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.08);
 }
 
 /* Subtle scanning line overlay */

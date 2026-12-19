@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, useClerk, useUser } from '@clerk/react';
 import { AppShell } from './components/common/AppShell';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
@@ -15,6 +15,7 @@ import { LeaderboardScreen } from './components/leaderboard/LeaderboardScreen';
 import { FriendsScreen } from './components/multiplayer/FriendsScreen';
 import { MultiplayerLobbyScreen } from './components/multiplayer/MultiplayerLobbyScreen';
 import { ProfileScreen } from './components/profile/ProfileScreen';
+import { expandMissionForBigArena } from './game/maps/arenaExpander';
 import { CAMPAIGN_MISSIONS } from './game/maps/campaignMissions';
 import { registerClerkTokenGetter } from './services/authentication/clerkSession';
 import {
@@ -66,6 +67,10 @@ const AppContent: React.FC<AppContentProps> = ({
 }) => {
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [selectedMission, setSelectedMission] = useState<Mission>(CAMPAIGN_MISSIONS[0]);
+  const expandedCampaignMission = useMemo(
+    () => expandMissionForBigArena(selectedMission, { mode: 'campaign' }),
+    [selectedMission]
+  );
   const [missionResult, setMissionResult] = useState<MissionResult | null>(null);
   const [inviteRoomCode, setInviteRoomCode] = useState<string | undefined>(undefined);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
@@ -192,7 +197,7 @@ const AppContent: React.FC<AppContentProps> = ({
   if (screen === 'game' && player) {
     return (
       <GameViewport
-        mission={selectedMission}
+        mission={expandedCampaignMission}
         difficulty={difficulty}
         player={player}
         onUpdateSettings={handleUpdateSettings}

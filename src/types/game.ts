@@ -134,6 +134,8 @@ export interface Objective {
   completed: boolean;
 }
 
+export type ZoneDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+
 export interface MapInteractable {
   id: string;
   type: 'terminal' | 'fragment' | 'switch' | 'door' | 'clue' | 'puzzle_terminal' | 'extract';
@@ -146,6 +148,8 @@ export interface MapInteractable {
   nodeCount?: number;
   clueText?: string;
   isSecondary?: boolean;
+  zoneDifficulty?: ZoneDifficulty;
+  isSharedTask?: boolean;
 }
 
 export interface SecurityCameraDef {
@@ -174,6 +178,15 @@ export interface NPC {
   state: AIState;
 }
 
+export interface ZoneRect {
+  label: string;
+  difficulty: ZoneDifficulty;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 export interface Mission {
   id: string;
   index: number;
@@ -197,6 +210,10 @@ export interface Mission {
   hasSocialDeception?: boolean;
   isMultiplayerVariant?: boolean;
   securityTier?: SecurityTier;
+  isExpandedArena?: boolean;
+  zones?: ZoneRect[];
+  sharedTasksCount?: number;
+  extraBotsCount?: number;
 }
 
 export interface GameState {
@@ -271,6 +288,50 @@ export interface SurveillanceEvent {
   at: string;
 }
 
+export interface LivePlayerPose {
+  uid: string;
+  username: string;
+  avatar: AvatarId;
+  suitColor: CosmeticSuitId;
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  state: CharacterState;
+  crouching: boolean;
+  updatedAt: number;
+}
+
+export interface PulseShotEvent {
+  id: string;
+  senderUid: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  hitKind: 'none' | 'bot' | 'player';
+  createdAt: number;
+}
+
+export interface SharedTaskCompletion {
+  byUid: string;
+  byName: string;
+  zone: ZoneDifficulty;
+  at: number;
+}
+
+export interface LiveRoomState {
+  players: Record<string, LivePlayerPose>;
+  completedTaskIds: string[];
+  taskCompletions: Record<string, SharedTaskCompletion>;
+  stunnedBots: Record<string, number>;
+  recentPulses: PulseShotEvent[];
+  zoneRadiusFactor: number;
+  zoneCenterNormX: number;
+  zoneCenterNormZ: number;
+  arenaSeed: string;
+}
+
 export interface Room {
   id: string;
   hostId: string;
@@ -298,6 +359,7 @@ export interface Room {
   sweepEndsAt?: number;
   jammedUntil?: number;
   surveillanceEvents?: SurveillanceEvent[];
+  liveState?: LiveRoomState;
   winReason?: string;
 }
 

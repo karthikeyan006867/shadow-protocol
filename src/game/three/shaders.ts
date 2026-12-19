@@ -154,3 +154,49 @@ export function createTacticalPostShader() {
     `,
   };
 }
+
+/**
+ * Animated GLSL cyber safe-zone containment cylinder with glowing hex-lattice
+ * scanlines and alert-driven crimson flare as the arena contracts.
+ */
+export function createCyberZoneWallShaderMaterial(colorHex = 0x22d3ee): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uTime: { value: 0 },
+      uDanger: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uTime;
+      uniform float uDanger;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 gridUv = vec2(vUv.x * 56.0, vUv.y * 8.0);
+        vec2 f = abs(fract(gridUv - 0.5) - 0.5) / 0.5;
+        float line = smoothstep(0.84, 0.98, max(f.x, f.y));
+
+        float scan = smoothstep(0.65, 1.0, sin(vUv.y * 28.0 - uTime * 3.8));
+        float baseRim = (1.0 - smoothstep(0.0, 0.22, vUv.y)) * 0.95;
+        float topFade = 1.0 - smoothstep(0.45, 1.0, vUv.y);
+
+        vec3 tint = mix(uColor, vec3(0.98, 0.22, 0.36), clamp(uDanger, 0.0, 1.0));
+        float alpha = (baseRim * 0.65 + line * 0.28 + scan * 0.14) * topFade;
+        gl_FragColor = vec4(tint * (1.25 + baseRim * 0.7), clamp(alpha, 0.0, 0.72));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+

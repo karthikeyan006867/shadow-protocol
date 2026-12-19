@@ -93,6 +93,43 @@ export interface ServerSurveillance {
   winReason?: string;
 }
 
+export interface ServerLivePlayer {
+  uid: string;
+  username: string;
+  avatar: 'ghost' | 'cipher' | 'spectre' | 'warden';
+  suitColor: 'cyan' | 'cobalt' | 'violet' | 'amber';
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  state: 'IDLE' | 'WALKING' | 'RUNNING' | 'INTERACTING' | 'DETECTED' | 'DISABLED' | 'COMPLETED';
+  crouching: boolean;
+  updatedAt: number;
+}
+
+export interface ServerPulseEvent {
+  id: string;
+  senderUid: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  hitKind: 'none' | 'bot' | 'player';
+  createdAt: number;
+}
+
+export interface ServerLiveState {
+  players: Record<string, ServerLivePlayer>;
+  completedTaskIds: string[];
+  taskCompletions: Record<string, { byUid: string; byName: string; zone: 'EASY' | 'MEDIUM' | 'HARD'; at: number }>;
+  stunnedBots: Record<string, number>;
+  recentPulses: ServerPulseEvent[];
+  zoneRadiusFactor: number; // 1.0 -> 0.48 shrinking cyber perimeter
+  zoneCenterNormX: number; // 0.5
+  zoneCenterNormZ: number; // 0.5
+  arenaSeed: string;
+}
+
 export interface ServerRoom {
   id: string;
   hostId: string;
@@ -108,6 +145,7 @@ export interface ServerRoom {
   privateRoles: Record<string, 'OPERATIVE' | 'DECOY'>;
   chat: ServerChat[];
   surveillance?: ServerSurveillance;
+  liveState?: ServerLiveState;
   expiresAt: number;
 }
 
@@ -227,11 +265,15 @@ async function ensureSchema() {
           private_roles JSONB NOT NULL DEFAULT '{}'::jsonb,
           chat JSONB NOT NULL DEFAULT '[]'::jsonb,
           surveillance JSONB NOT NULL DEFAULT '{}'::jsonb,
+          live_state JSONB NOT NULL DEFAULT '{}'::jsonb,
           expires_at BIGINT NOT NULL
         )
       `;
       await sql`
         ALTER TABLE sp_rooms ADD COLUMN IF NOT EXISTS surveillance JSONB NOT NULL DEFAULT '{}'::jsonb
+      `;
+      await sql`
+        ALTER TABLE sp_rooms ADD COLUMN IF NOT EXISTS live_state JSONB NOT NULL DEFAULT '{}'::jsonb
       `;
     })().catch((err) => {
       schemaPromise = null;
@@ -316,6 +358,11 @@ function mapRoomRow(row: Record<string, unknown>): ServerRoom {
     rawSurv && typeof rawSurv === 'object' && typeof rawSurv.securityTier === 'string'
       ? (rawSurv as unknown as ServerSurveillance)
       : undefined;
+  const rawLive = parseJson<Record<string, unknown>>(row.live_state, {});
+  const liveState =
+    rawLive && typeof rawLive === 'object' && rawLive.players && typeof rawLive.players === 'object'
+      ? (rawLive as unknown as ServerLiveState)
+      : undefined;
   return {
     id: String(row.id),
     hostId: String(row.host_id),
@@ -339,6 +386,7 @@ function mapRoomRow(row: Record<string, unknown>): ServerRoom {
     privateRoles: parseJson<Record<string, 'OPERATIVE' | 'DECOY'>>(row.private_roles, {}),
     chat: parseJson<ServerChat[]>(row.chat, []),
     surveillance,
+    liveState,
     expiresAt: Number(row.expires_at ?? Date.now() + 3600_000),
   };
 }
@@ -943,7 +991,7 @@ export async function saveRoom(room: ServerRoom): Promise<void> {
   await sql`
     INSERT INTO sp_rooms (
       id, host_id, room_code, visibility, max_players, status, phase,
-      map_id, duration_minutes, winner, players, private_roles, chat, surveillance, expires_at
+      map_id, duration_minutes, winner, players, private_roles, chat, surveillance, live_state, expires_at
     )
     VALUES (
       ${room.id},
@@ -960,6 +1008,7 @@ export async function saveRoom(room: ServerRoom): Promise<void> {
       ${JSON.stringify(room.privateRoles)}::jsonb,
       ${JSON.stringify(room.chat)}::jsonb,
       ${JSON.stringify(room.surveillance ?? {})}::jsonb,
+      ${JSON.stringify(room.liveState ?? {})}::jsonb,
       ${room.expiresAt}
     )
     ON CONFLICT (id) DO UPDATE SET
@@ -971,6 +1020,7 @@ export async function saveRoom(room: ServerRoom): Promise<void> {
       private_roles = EXCLUDED.private_roles,
       chat = EXCLUDED.chat,
       surveillance = EXCLUDED.surveillance,
+      live_state = EXCLUDED.live_state,
       expires_at = EXCLUDED.expires_at
   `;
 }

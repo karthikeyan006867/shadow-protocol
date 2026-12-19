@@ -2,6 +2,9 @@ import {
   deleteRoom,
   sanitizeUsername,
   saveRoom,
+  ServerLivePlayer,
+  ServerLiveState,
+  ServerPulseEvent,
   ServerRoom,
   ServerSabotageType,
   ServerSecurityTier,
@@ -89,6 +92,104 @@ function pushEvent(
   }
 }
 
+export function createInitialLiveState(roomCode: string): ServerLiveState {
+  return {
+    players: {},
+    completedTaskIds: [],
+    taskCompletions: {},
+    stunnedBots: {},
+    recentPulses: [],
+    zoneRadiusFactor: 1.0,
+    zoneCenterNormX: 0.5,
+    zoneCenterNormZ: 0.5,
+    arenaSeed: roomCode || 'SECTOR',
+  };
+}
+
+export function ensureLiveState(room: ServerRoom): ServerLiveState {
+  if (!room.liveState || typeof room.liveState !== 'object' || !room.liveState.players) {
+    room.liveState = createInitialLiveState(room.roomCode);
+  }
+  if (!Array.isArray(room.liveState.completedTaskIds)) room.liveState.completedTaskIds = [];
+  if (!room.liveState.taskCompletions) room.liveState.taskCompletions = {};
+  if (!room.liveState.stunnedBots) room.liveState.stunnedBots = {};
+  if (!Array.isArray(room.liveState.recentPulses)) room.liveState.recentPulses = [];
+  if (typeof room.liveState.zoneRadiusFactor !== 'number' || !Number.isFinite(room.liveState.zoneRadiusFactor)) {
+    room.liveState.zoneRadiusFactor = 1.0;
+  }
+  if (!room.liveState.arenaSeed) room.liveState.arenaSeed = room.roomCode;
+  return room.liveState;
+}
+
+export function pruneLiveState(live: ServerLiveState, now = Date.now()): void {
+  if (live.recentPulses.length > 0) {
+    live.recentPulses = live.recentPulses.filter((p) => now - p.createdAt < 2500).slice(-16);
+  }
+  for (const [botId, until] of Object.entries(live.stunnedBots)) {
+    if (until <= now) delete live.stunnedBots[botId];
+  }
+  // Remove stale disconnected poses older than 20s only if needed (keep up to 16)
+  for (const [uid, pose] of Object.entries(live.players)) {
+    if (now - pose.updatedAt > 60_000) delete live.players[uid];
+  }
+}
+
+export function updateLivePlayerPose(
+  room: ServerRoom,
+  uid: string,
+  payload: {
+    x?: unknown;
+    z?: unknown;
+    yaw?: unknown;
+    hp?: unknown;
+    state?: unknown;
+    crouching?: unknown;
+    suitColor?: unknown;
+  },
+  now = Date.now()
+): ServerLivePlayer | null {
+  const member = room.players.find((p) => p.uid === uid);
+  if (!member) return null;
+  const live = ensureLiveState(room);
+  const prev = live.players[uid];
+  const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const validStates = new Set<ServerLivePlayer['state']>([
+    'IDLE',
+    'WALKING',
+    'RUNNING',
+    'INTERACTING',
+    'DETECTED',
+    'DISABLED',
+    'COMPLETED',
+  ]);
+  const validSuits = new Set<ServerLivePlayer['suitColor']>(['cyan', 'cobalt', 'violet', 'amber']);
+  const nextState = validStates.has(payload.state as ServerLivePlayer['state'])
+    ? (payload.state as ServerLivePlayer['state'])
+    : prev?.state ?? 'IDLE';
+  const nextSuit = validSuits.has(payload.suitColor as ServerLivePlayer['suitColor'])
+    ? (payload.suitColor as ServerLivePlayer['suitColor'])
+    : prev?.suitColor ?? 'cyan';
+
+  const pose: ServerLivePlayer = {
+    uid,
+    username: member.username,
+    avatar: member.avatar,
+    suitColor: nextSuit,
+    x: clampNum(payload.x, -4, 160, prev?.x ?? 4),
+    z: clampNum(payload.z, -4, 120, prev?.z ?? 4),
+    yaw: clampNum(payload.yaw, -Math.PI * 4, Math.PI * 4, prev?.yaw ?? 0),
+    hp: member.status === 'eliminated' ? 0 : clampNum(payload.hp, 0, 100, prev?.hp ?? 100),
+    state: member.status === 'eliminated' ? 'DISABLED' : nextState,
+    crouching: Boolean(payload.crouching),
+    updatedAt: now,
+  };
+  live.players[uid] = pose;
+  return pose;
+}
+
 export function createInitialSurveillance(
   tierInput: unknown,
   playerCount: number,
@@ -96,15 +197,16 @@ export function createInitialSurveillance(
 ): ServerSurveillance {
   const tier = normalizeSecurityTier(tierInput);
   const cfg = TIER_TUNING[tier];
-  const safeCount = Math.max(2, playerCount);
-  const decoysCount = cfg.maxDecoys >= 2 && safeCount >= 6 ? 2 : 1;
-  const operativesCount = Math.max(1, safeCount - decoysCount);
+  const safeCount = Math.max(1, playerCount);
+  const decoysCount = safeCount >= 6 && cfg.maxDecoys >= 2 ? 2 : safeCount >= 2 ? 1 : 0;
+  // Exactly 5 shared tasks added for EACH member in the room!
+  const tasksRequired = safeCount * 5;
   return {
     securityTier: tier,
     surveillanceLevel: 0,
     camerasTotal: cfg.baseCamerasTotal,
     camerasActive: cfg.baseCamerasTotal,
-    tasksRequired: Math.max(4, Math.ceil(operativesCount * cfg.tasksPerPlayer)),
+    tasksRequired,
     decoysCount,
     sabotageActive: 'NONE',
     sabotageEndsAt: 0,
@@ -117,7 +219,7 @@ export function createInitialSurveillance(
     events: [
       {
         id: `ev_${now.toString(36)}_init`,
-        message: `Security protocol set to ${tier.replace('_', ' ')} (${cfg.baseCamerasTotal} optical arrays armed).`,
+        message: `Security protocol set to ${tier.replace('_', ' ')} (${cfg.baseCamerasTotal} optical arrays · ${tasksRequired} shared tasks).`,
         severity: 'info',
         at: new Date(now).toISOString(),
       },
@@ -127,7 +229,7 @@ export function createInitialSurveillance(
 
 function ensureSurveillance(room: ServerRoom, now = Date.now()): ServerSurveillance {
   if (!room.surveillance || !VALID_TIERS.has(room.surveillance.securityTier)) {
-    room.surveillance = createInitialSurveillance('BLACK_SITE', room.players.length || 4, now);
+    room.surveillance = createInitialSurveillance('BLACK_SITE', Math.max(1, room.players.length), now);
   }
   return room.surveillance;
 }
@@ -211,13 +313,22 @@ export function tickRoomSurveillance(room: ServerRoom, now = Date.now()): boolea
     changed = true;
   }
 
+  // Shrink cyber containment perimeter smoothly as alert climbs (FreeFire-style safe zone!)
+  const live = ensureLiveState(room);
+  pruneLiveState(live, now);
+  const targetZoneFactor = Math.max(0.46, Number((1.0 - (surv.surveillanceLevel / 100) * 0.54).toFixed(3)));
+  if (Math.abs(live.zoneRadiusFactor - targetZoneFactor) >= 0.01) {
+    live.zoneRadiusFactor = targetZoneFactor;
+    changed = true;
+  }
+
   if (surv.surveillanceLevel >= 100) {
     surv.surveillanceLevel = 100;
     room.status = 'finished';
     room.phase = 'results';
     room.winner = 'DECOY';
     surv.winReason = 'Facility surveillance reached 100% — total lockdown triggered.';
-    pushEvent(surv, 'LOCKDOWN TRIGGERED! Covert Decoy wins the operation.', 'danger', now);
+    pushEvent(surv, 'LOCKDOWN TRIGGERED! Security perimeter collapsed.', 'danger', now);
     changed = true;
   }
 
@@ -234,6 +345,8 @@ export function sanitizeChat(text: string): string {
 
 export function serializeRoomForPlayer(room: ServerRoom, uid: string) {
   const surv = room.surveillance;
+  const live = ensureLiveState(room);
+  pruneLiveState(live);
   return {
     id: room.id,
     hostId: room.hostId,
@@ -252,14 +365,25 @@ export function serializeRoomForPlayer(room: ServerRoom, uid: string) {
     surveillanceLevel: Math.round(surv?.surveillanceLevel ?? 0),
     camerasActive: surv?.camerasActive ?? TIER_TUNING.BLACK_SITE.baseCamerasTotal,
     camerasTotal: surv?.camerasTotal ?? TIER_TUNING.BLACK_SITE.baseCamerasTotal,
-    tasksRequired: surv?.tasksRequired ?? Math.max(4, room.players.length * 2),
-    decoysCount: surv?.decoysCount ?? 1,
+    tasksRequired: surv?.tasksRequired ?? Math.max(5, room.players.length * 5),
+    decoysCount: surv?.decoysCount ?? 0,
     sabotageActive: surv?.sabotageActive ?? 'NONE',
     sabotageEndsAt: surv?.sabotageEndsAt ?? 0,
     sweepActive: Boolean(surv?.sweepActive),
     sweepEndsAt: surv?.sweepEndsAt ?? 0,
     jammedUntil: surv?.jammedUntil ?? 0,
     surveillanceEvents: (surv?.events ?? []).slice(-8),
+    liveState: {
+      players: live.players,
+      completedTaskIds: live.completedTaskIds,
+      taskCompletions: live.taskCompletions,
+      stunnedBots: live.stunnedBots,
+      recentPulses: live.recentPulses.slice(-12),
+      zoneRadiusFactor: live.zoneRadiusFactor,
+      zoneCenterNormX: live.zoneCenterNormX,
+      zoneCenterNormZ: live.zoneCenterNormZ,
+      arenaSeed: live.arenaSeed,
+    },
     winReason: surv?.winReason,
   };
 }
@@ -282,11 +406,27 @@ export async function applyRoomAction(
     username?: unknown;
     text?: string;
     sabotageType?: string;
+    taskId?: string;
+    zoneDifficulty?: string;
+    x?: unknown;
+    z?: unknown;
+    yaw?: unknown;
+    hp?: unknown;
+    state?: unknown;
+    crouching?: unknown;
+    suitColor?: unknown;
+    x1?: unknown;
+    z1?: unknown;
+    x2?: unknown;
+    z2?: unknown;
+    botId?: string;
+    hitKind?: string;
   }
 ): Promise<RoomActionResult> {
   const { type } = action;
   const now = Date.now();
   const surv = ensureSurveillance(room, now);
+  const live = ensureLiveState(room);
   const cfg = TIER_TUNING[surv.securityTier];
 
   if (type === 'room:ready') {
@@ -300,11 +440,16 @@ export async function applyRoomAction(
     if (room.hostId !== uid) {
       return { error: 'Only the room host can start the match.', statusCode: 403 };
     }
-    if (room.players.length < 2) {
-      return { error: 'Need at least 2 operatives to launch.', statusCode: 400 };
+    if (room.players.length < 1) {
+      return { error: 'Need at least 1 operative to launch.', statusCode: 400 };
     }
 
-    const decoysCount = cfg.maxDecoys >= 2 && room.players.length >= 6 ? 2 : 1;
+    const decoysCount =
+      room.players.length >= 6 && cfg.maxDecoys >= 2
+        ? 2
+        : room.players.length >= 2
+        ? 1
+        : 0;
     const indices = room.players.map((_, idx) => idx);
     for (let i = indices.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -325,15 +470,94 @@ export async function applyRoomAction(
     nextSurv.events = [
       {
         id: `ev_${now.toString(36)}_start`,
-        message: `Operation live (${surv.securityTier.replace('_', ' ')}): ${nextSurv.tasksRequired} tasks required, ${decoysCount} covert Decoy(s) active.`,
+        message: `Arena deployed (${surv.securityTier.replace('_', ' ')}): ${nextSurv.tasksRequired} shared tasks (${room.players.length}×5) across Easy, Medium & Hard zones · ${decoysCount} Decoy(s).`,
         severity: 'info',
         at: new Date(now).toISOString(),
       },
     ];
     room.surveillance = nextSurv;
+    room.liveState = createInitialLiveState(room.roomCode);
     room.winner = 'NONE';
     room.status = 'active';
     room.phase = 'objectives';
+    await saveRoom(room);
+    return { stateUpdated: true };
+  }
+
+  if (type === 'player:sync') {
+    updateLivePlayerPose(room, uid, action, now);
+    pruneLiveState(live, now);
+    await saveRoom(room);
+    return { stateUpdated: true };
+  }
+
+  if (type === 'player:fire') {
+    if (room.phase !== 'objectives' || room.status === 'finished') return {};
+    const p = room.players.find((pl) => pl.uid === uid);
+    if (!p || p.status === 'eliminated') return {};
+
+    const cdKey = `fire:${uid}`;
+    if (now < (surv.cooldowns[cdKey] ?? 0)) return {};
+    surv.cooldowns[cdKey] = now + 450;
+
+    const clampCoord = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(-4, Math.min(160, n)) : 0;
+    };
+    const hitKind: ServerPulseEvent['hitKind'] =
+      action.hitKind === 'bot' ? 'bot' : action.hitKind === 'player' ? 'player' : 'none';
+    const shot: ServerPulseEvent = {
+      id: `p_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      senderUid: uid,
+      x1: clampCoord(action.x1),
+      z1: clampCoord(action.z1),
+      x2: clampCoord(action.x2),
+      z2: clampCoord(action.z2),
+      hitKind,
+      createdAt: now,
+    };
+    live.recentPulses.push(shot);
+    pruneLiveState(live, now);
+
+    if (action.botId && typeof action.botId === 'string') {
+      const safeBotId = action.botId.slice(0, 80);
+      live.stunnedBots[safeBotId] = now + 6000;
+      pushEvent(surv, `${p.username} stunned security bot ${safeBotId.split('-').slice(-2).join('-')} (6s).`, 'success', now);
+    }
+
+    if (action.targetUid && typeof action.targetUid === 'string' && action.targetUid !== uid) {
+      const targetPlayer = room.players.find((pl) => pl.uid === action.targetUid);
+      const targetPose = live.players[action.targetUid];
+      if (targetPlayer && targetPlayer.status !== 'eliminated' && targetPose) {
+        const dmg = room.privateRoles[uid] === 'DECOY' ? 28 : 22;
+        targetPose.hp = Math.max(0, targetPose.hp - dmg);
+        if (targetPose.hp <= 0) {
+          targetPlayer.status = 'eliminated';
+          targetPose.state = 'DISABLED';
+          pushEvent(surv, `${p.username} neutralized ${targetPlayer.username} in combat!`, 'danger', now);
+          const remainingDecoys = room.players.filter(
+            (pl) => pl.status !== 'eliminated' && room.privateRoles[pl.uid] === 'DECOY'
+          ).length;
+          const remainingOps = room.players.filter(
+            (pl) => pl.status !== 'eliminated' && room.privateRoles[pl.uid] === 'OPERATIVE'
+          ).length;
+          if (room.players.length >= 2) {
+            if (remainingDecoys === 0) {
+              room.status = 'finished';
+              room.phase = 'results';
+              room.winner = 'OPERATIVE';
+              surv.winReason = 'All covert Decoys were neutralized in combat.';
+            } else if (remainingOps === 0) {
+              room.status = 'finished';
+              room.phase = 'results';
+              room.winner = 'DECOY';
+              surv.winReason = 'All operatives were eliminated by the Decoy squad.';
+            }
+          }
+        }
+      }
+    }
+
     await saveRoom(room);
     return { stateUpdated: true };
   }
@@ -354,26 +578,49 @@ export async function applyRoomAction(
       };
     }
 
+    const safeTaskId = typeof action.taskId === 'string' ? action.taskId.trim().slice(0, 64) : '';
+    if (safeTaskId && live.completedTaskIds.includes(safeTaskId)) {
+      return { stateUpdated: true };
+    }
+
+    const zoneDiff =
+      action.zoneDifficulty === 'HARD'
+        ? 'HARD'
+        : action.zoneDifficulty === 'MEDIUM'
+        ? 'MEDIUM'
+        : 'EASY';
+
     const role = room.privateRoles[uid];
     const isJammed = now < surv.jammedUntil;
 
+    if (safeTaskId) {
+      live.completedTaskIds.push(safeTaskId);
+      live.taskCompletions[safeTaskId] = {
+        byUid: uid,
+        byName: p.username,
+        zone: zoneDiff,
+        at: now,
+      };
+    }
+
     if (role === 'DECOY') {
-      // Decoy fakes a task visually while spiking facility surveillance
       p.objectivesDone += 1;
       surv.surveillanceLevel = Math.min(100, surv.surveillanceLevel + 6);
-      pushEvent(surv, `Anomalous telemetry spike detected during terminal sync (+6% alert).`, 'warn', now);
+      pushEvent(surv, `Anomalous telemetry spike during ${zoneDiff} sync (+6% alert).`, 'warn', now);
     } else {
       p.objectivesDone += 1;
+      const zoneAlert = zoneDiff === 'HARD' ? 5 : zoneDiff === 'MEDIUM' ? 3 : 2;
       if (surv.sweepActive && !isJammed) {
         surv.surveillanceLevel = Math.min(100, surv.surveillanceLevel + cfg.sweepAlertPenalty);
         pushEvent(
           surv,
-          `${p.username} triggered a radar sweep while syncing (+${cfg.sweepAlertPenalty}% alert)!`,
+          `${p.username} synced a ${zoneDiff} node during a radar sweep (+${cfg.sweepAlertPenalty}% alert)!`,
           'danger',
           now
         );
       } else {
-        surv.surveillanceLevel = Math.min(100, surv.surveillanceLevel + (isJammed ? 1 : 4));
+        surv.surveillanceLevel = Math.min(100, surv.surveillanceLevel + (isJammed ? 1 : zoneAlert));
+        pushEvent(surv, `${p.username} completed a shared ${zoneDiff} task (${live.completedTaskIds.length || p.objectivesDone}/${surv.tasksRequired}).`, 'success', now);
       }
     }
 
@@ -387,13 +634,13 @@ export async function applyRoomAction(
       room.phase = 'results';
       room.winner = 'DECOY';
       surv.winReason = 'Facility surveillance reached 100% — total lockdown triggered.';
-      pushEvent(surv, 'LOCKDOWN TRIGGERED! Covert Decoy wins.', 'danger', now);
-    } else if (totalDone >= surv.tasksRequired) {
+      pushEvent(surv, 'LOCKDOWN TRIGGERED! Security perimeter collapsed.', 'danger', now);
+    } else if (totalDone >= surv.tasksRequired || live.completedTaskIds.length >= surv.tasksRequired) {
       room.status = 'finished';
       room.phase = 'results';
       room.winner = 'OPERATIVE';
-      surv.winReason = `All ${surv.tasksRequired} sector objectives secured before lockdown.`;
-      pushEvent(surv, 'All sector objectives synchronized! Operatives win.', 'success', now);
+      surv.winReason = `All ${surv.tasksRequired} shared tasks synchronized across all zones!`;
+      pushEvent(surv, 'All shared tasks synchronized! Squad victory!', 'success', now);
     }
 
     await saveRoom(room);

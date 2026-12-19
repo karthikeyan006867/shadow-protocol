@@ -1,4 +1,12 @@
-import { ChatMessage, Player, Room, SabotageType, SecurityTier } from '../../types/game';
+import {
+  ChatMessage,
+  LivePlayerPose,
+  Player,
+  Room,
+  SabotageType,
+  SecurityTier,
+  ZoneDifficulty,
+} from '../../types/game';
 import { buildAuthHeaders, getClerkBearerToken } from '../authentication/clerkSession';
 
 export interface CreateRoomInput {
@@ -9,10 +17,32 @@ export interface CreateRoomInput {
   securityTier?: SecurityTier;
 }
 
+export interface PlayerPosePayload {
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  state: 'idle' | 'walk' | 'run' | 'hide' | 'hack' | 'caught';
+  crouching: boolean;
+  username?: string;
+  suitColor?: string;
+}
+
+export interface PulseFirePayload {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  botId?: string;
+  targetUid?: string;
+  hitKind: 'none' | 'bot' | 'player';
+}
+
 export interface MultiplayerCallbacks {
   onRoomUpdate: (room: Room | null) => void;
   onChatMessage: (messages: ChatMessage[]) => void;
   onError: (message: string) => void;
+  onWorldPlayers?: (players: Record<string, LivePlayerPose>, zoneRadiusFactor: number) => void;
 }
 
 export interface MultiplayerTransport {
@@ -24,6 +54,14 @@ export interface MultiplayerTransport {
   setReady: (roomId: string, uid: string, ready: boolean) => Promise<void>;
   startMatch: (roomId: string, hostUid: string) => Promise<void>;
   completeObjective: (roomId: string, uid: string) => Promise<void>;
+  completeSharedTask: (
+    roomId: string,
+    uid: string,
+    taskId: string,
+    zoneDifficulty?: ZoneDifficulty
+  ) => Promise<void>;
+  sendPlayerPose: (roomId: string, uid: string, pose: PlayerPosePayload) => void;
+  firePulse: (roomId: string, uid: string, shot: PulseFirePayload) => Promise<void>;
   jamCameras: (roomId: string, uid: string) => Promise<void>;
   clearSabotage: (roomId: string, uid: string) => Promise<void>;
   triggerSabotage: (roomId: string, uid: string, sabotageType: Exclude<SabotageType, 'NONE'>) => Promise<void>;
@@ -111,6 +149,23 @@ export class WebSocketMultiplayerTransport implements MultiplayerTransport {
     this.emitWs({ type: 'match:objective', roomId, uid });
   }
 
+  public async completeSharedTask(
+    roomId: string,
+    uid: string,
+    taskId: string,
+    zoneDifficulty?: ZoneDifficulty
+  ): Promise<void> {
+    this.emitWs({ type: 'match:objective', roomId, uid, taskId, zoneDifficulty });
+  }
+
+  public sendPlayerPose(roomId: string, uid: string, pose: PlayerPosePayload): void {
+    this.emitWs({ type: 'player:state', roomId, uid, ...pose });
+  }
+
+  public async firePulse(roomId: string, uid: string, shot: PulseFirePayload): Promise<void> {
+    this.emitWs({ type: 'player:fire', roomId, uid, ...shot });
+  }
+
   public async jamCameras(roomId: string, uid: string): Promise<void> {
     this.emitWs({ type: 'match:jam_cameras', roomId, uid });
   }
@@ -159,10 +214,14 @@ export class WebSocketMultiplayerTransport implements MultiplayerTransport {
         const msg = JSON.parse(evt.data as string) as {
           type: string;
           room?: Room;
+          players?: Record<string, LivePlayerPose>;
+          zoneRadiusFactor?: number;
           messages?: ChatMessage[];
           error?: string;
         };
-        if (msg.type === 'room:state' && msg.room) {
+        if (msg.type === 'world:players' && msg.players) {
+          cb.onWorldPlayers?.(msg.players, msg.zoneRadiusFactor ?? 1);
+        } else if (msg.type === 'room:state' && msg.room) {
           cb.onRoomUpdate(msg.room);
         } else if (msg.type === 'room:chat' && msg.messages) {
           cb.onChatMessage(msg.messages);
@@ -191,13 +250,14 @@ export class WebSocketMultiplayerTransport implements MultiplayerTransport {
 export class ServerlessMultiplayerTransport implements MultiplayerTransport {
   public mode: 'serverless' = 'serverless';
   private lastChatSentAt = 0;
+  private lastPoseSentAt = 0;
   private activeCb: MultiplayerCallbacks | null = null;
 
   public listPublicRooms = httpListPublicRooms;
   public createRoom = httpCreateRoom;
   public joinRoomByCode = httpJoinRoomByCode;
 
-  private async postAction(payload: Record<string, unknown>): Promise<void> {
+  private async postAction(payload: Record<string, unknown>, silent = false): Promise<void> {
     const res = await fetch('/api/rooms/action', {
       method: 'POST',
       headers: await buildAuthHeaders(),
@@ -209,11 +269,18 @@ export class ServerlessMultiplayerTransport implements MultiplayerTransport {
       messages?: ChatMessage[];
     };
     if (!res.ok) {
-      throw new Error(data.error || 'Action failed.');
+      if (!silent) throw new Error(data.error || 'Action failed.');
+      return;
     }
     if (this.activeCb) {
       if (data.room !== undefined) this.activeCb.onRoomUpdate(data.room);
       if (data.messages) this.activeCb.onChatMessage(data.messages);
+      if (data.room?.liveState?.players) {
+        this.activeCb.onWorldPlayers?.(
+          data.room.liveState.players,
+          data.room.liveState.zoneRadiusFactor ?? 1
+        );
+      }
     }
   }
 
@@ -231,6 +298,27 @@ export class ServerlessMultiplayerTransport implements MultiplayerTransport {
 
   public async completeObjective(roomId: string, uid: string): Promise<void> {
     await this.postAction({ type: 'match:objective', roomId, uid });
+  }
+
+  public async completeSharedTask(
+    roomId: string,
+    uid: string,
+    taskId: string,
+    zoneDifficulty?: ZoneDifficulty
+  ): Promise<void> {
+    await this.postAction({ type: 'match:objective', roomId, uid, taskId, zoneDifficulty });
+  }
+
+  public sendPlayerPose(roomId: string, uid: string, pose: PlayerPosePayload): void {
+    const now = Date.now();
+    // Throttle serverless HTTP pose sync to ~2.5Hz to keep Vercel/Neon responsive
+    if (now - this.lastPoseSentAt < 400) return;
+    this.lastPoseSentAt = now;
+    void this.postAction({ type: 'player:sync', roomId, uid, ...pose }, true).catch(() => {});
+  }
+
+  public async firePulse(roomId: string, uid: string, shot: PulseFirePayload): Promise<void> {
+    await this.postAction({ type: 'player:fire', roomId, uid, ...shot });
   }
 
   public async jamCameras(roomId: string, uid: string): Promise<void> {
@@ -290,7 +378,15 @@ export class ServerlessMultiplayerTransport implements MultiplayerTransport {
         }
         if (res.ok) {
           const data = (await res.json()) as { room?: Room; messages?: ChatMessage[] };
-          if (data.room) cb.onRoomUpdate(data.room);
+          if (data.room) {
+            cb.onRoomUpdate(data.room);
+            if (data.room.liveState?.players) {
+              cb.onWorldPlayers?.(
+                data.room.liveState.players,
+                data.room.liveState.zoneRadiusFactor ?? 1
+              );
+            }
+          }
           if (data.messages) cb.onChatMessage(data.messages);
         }
       } catch {
@@ -299,7 +395,7 @@ export class ServerlessMultiplayerTransport implements MultiplayerTransport {
     };
 
     void poll();
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = window.setInterval(() => void poll(), 1100);
 
     return () => {
       active = false;
@@ -326,6 +422,9 @@ class OfflineMultiplayerFallback implements MultiplayerTransport {
   public async setReady(): Promise<void> {}
   public async startMatch(): Promise<void> {}
   public async completeObjective(): Promise<void> {}
+  public async completeSharedTask(): Promise<void> {}
+  public sendPlayerPose(): void {}
+  public async firePulse(): Promise<void> {}
   public async jamCameras(): Promise<void> {}
   public async clearSabotage(): Promise<void> {}
   public async triggerSabotage(): Promise<void> {}
