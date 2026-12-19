@@ -9,26 +9,45 @@ interface PuzzleModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_ROTATIONS = [90, 180, 270, 90];
+const CIPHER_POOL = ['ALPHA-1', 'BETA-4', 'GAMMA-7', 'OMEGA-9', 'DELTA-3', 'SIGMA-6'];
 
-function getInitialRotations(interactableId?: string): number[] {
-  if (!interactableId) return [...DEFAULT_ROTATIONS];
-  let hash = 0;
-  for (let i = 0; i < interactableId.length; i++) {
-    hash = (hash * 31 + interactableId.charCodeAt(i)) >>> 0;
+function clampNodeCount(raw?: number): number {
+  if (!raw || !Number.isFinite(raw)) return 4;
+  return Math.max(4, Math.min(6, Math.round(raw)));
+}
+
+function getInitialRotations(interactableId?: string, count = 4): number[] {
+  const safeCount = clampNodeCount(count);
+  let hash = 17;
+  if (interactableId) {
+    for (let i = 0; i < interactableId.length; i++) {
+      hash = (hash * 31 + interactableId.charCodeAt(i)) >>> 0;
+    }
   }
   const angles = [0, 90, 180, 270];
-  const next = [0, 1, 2, 3].map((idx) => angles[(hash + idx * 3 + 1) % 4]);
+  const next = Array.from({ length: safeCount }, (_, idx) => angles[(hash + idx * 3 + 1) % 4]);
   if (next.every((deg) => deg % 360 === 0)) {
     next[0] = 90;
-    next[2] = 180;
+    next[Math.floor(safeCount / 2)] = 180;
   }
   return next;
 }
 
+function buildCipherPermutation(interactableId: string, count: number): number[] {
+  const safeCount = clampNodeCount(count);
+  let hash = 0;
+  for (let i = 0; i < interactableId.length; i++) {
+    hash = (hash * 37 + interactableId.charCodeAt(i)) >>> 0;
+  }
+  // Choose a step strictly coprime to safeCount (4 -> 3, 5 -> 3, 6 -> 5)
+  const step = safeCount === 6 ? 5 : 3;
+  return Array.from({ length: safeCount }, (_, idx) => (hash + idx * step) % safeCount);
+}
+
 export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClose }) => {
+  const nodeCount = clampNodeCount(puzzle?.nodeCount);
   const [rotations, setRotations] = useState<number[]>(() =>
-    getInitialRotations(puzzle?.interactableId)
+    getInitialRotations(puzzle?.interactableId, nodeCount)
   );
   const [cipherSeq, setCipherSeq] = useState<number[]>([]);
   const solvingRef = useRef(false);
@@ -40,7 +59,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
       solveTimerRef.current = null;
     }
     solvingRef.current = false;
-    setRotations(getInitialRotations(puzzle?.interactableId));
+    setRotations(getInitialRotations(puzzle?.interactableId, nodeCount));
     setCipherSeq([]);
     return () => {
       if (solveTimerRef.current !== null) {
@@ -48,21 +67,17 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
         solveTimerRef.current = null;
       }
     };
-  }, [puzzle?.interactableId]);
+  }, [puzzle?.interactableId, nodeCount]);
 
   const targetCipher = useMemo(() => {
     if (!puzzle) return [2, 0, 3, 1];
-    let hash = 0;
-    for (let i = 0; i < puzzle.interactableId.length; i++) {
-      hash += puzzle.interactableId.charCodeAt(i);
-    }
-    const base = [0, 1, 2, 3];
-    return base.map((_, idx) => (hash + idx * 3) % 4);
-  }, [puzzle]);
+    return buildCipherPermutation(puzzle.interactableId, nodeCount);
+  }, [puzzle, nodeCount]);
 
   if (!puzzle) return null;
 
   const isCircuitSolved = rotations.every((r) => r % 360 === 0);
+  const activeLabels = CIPHER_POOL.slice(0, nodeCount);
 
   const handleRotateNode = (idx: number) => {
     if (solvingRef.current) return;
@@ -75,7 +90,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
       solveTimerRef.current = window.setTimeout(() => {
         solveTimerRef.current = null;
         onSolve(targetId);
-      }, 220);
+      }, 200);
     }
   };
 
@@ -97,24 +112,29 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
         solveTimerRef.current = null;
         setCipherSeq([]);
         onSolve(targetId);
-      }, 220);
+      }, 200);
     }
   };
 
-  const CIPHER_LABELS = ['ALPHA-1', 'BETA-4', 'GAMMA-7', 'OMEGA-9'];
+  const circuitCols =
+    nodeCount === 6
+      ? 'grid-cols-2 sm:grid-cols-3'
+      : nodeCount === 5
+      ? 'grid-cols-2 sm:grid-cols-5'
+      : 'grid-cols-2 sm:grid-cols-4';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="max-w-lg w-full bg-[#0e1422] border border-cyan-500/40 rounded-xl p-6 space-y-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
+      <div className="max-w-xl w-full bg-[#0e1422] border border-cyan-500/40 rounded-xl p-5 sm:p-6 space-y-5 shadow-2xl">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <Cpu className="w-5 h-5 text-cyan-400" />
+            <Cpu className="w-5 h-5 text-cyan-400 shrink-0" />
             <div>
               <h3 className="text-base font-semibold text-slate-100">{puzzle.title}</h3>
               <p className="text-xs text-slate-400">
                 {puzzle.puzzleType === 'circuit'
-                  ? 'Rotate all 4 signal relays until horizontal alignment turns green.'
-                  : 'Enter the 4-node decryption sequence shown in the telemetry reference.'}
+                  ? `Rotate all ${nodeCount} signal relays until horizontal alignment turns green.`
+                  : `Enter the ${nodeCount}-node decryption sequence shown in the telemetry reference.`}
               </p>
             </div>
           </div>
@@ -129,7 +149,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
 
         {puzzle.puzzleType === 'circuit' ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className={`grid ${circuitCols} gap-3`}>
               {rotations.map((deg, idx) => {
                 const aligned = deg % 360 === 0;
                 return (
@@ -154,26 +174,34 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({ puzzle, onSolve, onClo
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Status: {isCircuitSolved ? 'Aligned' : 'Tap nodes to align'}</span>
               <span className="font-mono-tabular">
-                {rotations.filter((r) => r % 360 === 0).length} / 4 locked
+                {rotations.filter((r) => r % 360 === 0).length} / {nodeCount} locked
               </span>
             </div>
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="p-3 rounded-lg bg-[#080c14] border border-slate-800 flex items-center justify-between text-xs">
-              <span className="text-slate-400">Target Sequence</span>
-              <span className="font-mono-tabular text-cyan-300">
-                {targetCipher.map((n) => CIPHER_LABELS[n]).join(' → ')}
+            <div className="p-3 rounded-lg bg-[#080c14] border border-slate-800 space-y-1 text-xs">
+              <span className="text-slate-400 block">Target Sequence</span>
+              <span className="font-mono-tabular text-cyan-300 break-words leading-relaxed">
+                {targetCipher.map((n, i) => (
+                  <span
+                    key={`${n}-${i}`}
+                    className={i < cipherSeq.length ? 'text-emerald-400' : 'text-cyan-300'}
+                  >
+                    {activeLabels[n]}
+                    {i < targetCipher.length - 1 ? ' → ' : ''}
+                  </span>
+                ))}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              {CIPHER_LABELS.map((label, val) => {
+            <div className={`grid ${nodeCount >= 5 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'} gap-3`}>
+              {activeLabels.map((label, val) => {
                 const matched = cipherSeq.includes(val);
                 return (
                   <button
                     key={label}
                     onClick={() => handleCipherTap(val)}
-                    className={`py-3.5 px-4 rounded-xl border text-sm font-mono-tabular font-medium transition-colors ${
+                    className={`py-3.5 px-3 rounded-xl border text-sm font-mono-tabular font-medium transition-colors ${
                       matched
                         ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-300'
                         : 'bg-[#131b2c] border-slate-700 hover:border-cyan-400 text-slate-200'

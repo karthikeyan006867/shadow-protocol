@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CosmeticSuitId } from '../../types/game';
+import { SECTOR_THEMES, SectorTheme } from './themes';
 
 export const SUIT_COLOR_HEX: Record<CosmeticSuitId, number> = {
   cyan: 0x06b6d4,
@@ -14,6 +15,9 @@ export interface FacilityMaterials {
   wallBodyMat: THREE.MeshStandardMaterial;
   wallCapMat: THREE.MeshStandardMaterial;
   wallTrimMat: THREE.MeshStandardMaterial;
+  emissiveStripMat: THREE.MeshStandardMaterial;
+  hazardStripeMat: THREE.MeshStandardMaterial;
+  serverRackMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshPhysicalMaterial;
   contactShadowMat: THREE.MeshBasicMaterial;
   darkArmorMat: THREE.MeshStandardMaterial;
@@ -23,107 +27,385 @@ export interface FacilityMaterials {
   guardDarkMat: THREE.MeshStandardMaterial;
   researcherCoatMat: THREE.MeshStandardMaterial;
   suitAccentMat: THREE.MeshStandardMaterial;
-  suitVisorMat: THREE.MeshStandardMaterial;
+  suitVisorMat: THREE.MeshPhysicalMaterial;
   laserBeamMat: THREE.MeshBasicMaterial;
   applyQuality: (anisotropy: number, translucentGlass: boolean) => void;
   dispose: () => void;
 }
 
-function createFloorAlbedoCanvas(): HTMLCanvasElement {
+/**
+ * Converts a grayscale heightmap canvas into a tangent-space normal map via a 3x3 Sobel filter.
+ */
+function createNormalCanvasFromHeight(heightCanvas: HTMLCanvasElement, strength = 2.6): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext('2d')!;
+  const dstImg = outCtx.createImageData(w, h);
+  const dst = dstImg.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(dstImg, 0, 0);
+  return outCanvas;
+}
+
+function createFloorAlbedoCanvas(theme: SectorTheme): HTMLCanvasElement {
+  const S = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#0c1322';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = theme.floorBaseA;
+  ctx.fillRect(0, 0, S, S);
 
-  // Subtle dual-tone metallic deck plating
-  ctx.fillStyle = '#10192b';
-  ctx.fillRect(6, 6, 116, 116);
-  ctx.fillRect(134, 134, 116, 116);
-  ctx.fillStyle = '#0e1627';
-  ctx.fillRect(134, 6, 116, 116);
-  ctx.fillRect(6, 134, 116, 116);
+  // Dual-tone metallic modular deck plating (2x2 tiles per repeat)
+  ctx.fillStyle = theme.floorBaseB;
+  ctx.fillRect(10, 10, 236, 236);
+  ctx.fillRect(266, 266, 236, 236);
+  ctx.fillStyle = theme.floorBaseC;
+  ctx.fillRect(266, 10, 236, 236);
+  ctx.fillRect(10, 266, 236, 236);
 
-  // Chamfered seam lines
-  ctx.strokeStyle = '#1e2c45';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(2, 2, 252, 252);
+  // Subtle recessed inner panel inlays
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 2;
+  for (const [px, py] of [
+    [28, 28],
+    [284, 28],
+    [28, 284],
+    [284, 284],
+  ]) {
+    ctx.strokeRect(px, py, 200, 200);
+  }
+
+  // Subtle brushed metal horizontal micro-grain
+  ctx.fillStyle = 'rgba(255,255,255,0.018)';
+  for (let y = 0; y < S; y += 6) {
+    ctx.fillRect(0, y, S, 1);
+  }
+
+  // Deep chamfered seam lines
+  ctx.strokeStyle = theme.floorSeam;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, S - 5, S - 5);
   ctx.beginPath();
-  ctx.moveTo(128, 0);
-  ctx.lineTo(128, 256);
-  ctx.moveTo(0, 128);
-  ctx.lineTo(256, 128);
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, S);
+  ctx.moveTo(0, 256);
+  ctx.lineTo(S, 256);
   ctx.stroke();
 
-  // Micro corner rivets & cyan index ticks
-  ctx.fillStyle = '#284060';
-  for (const [rx, ry] of [
-    [14, 14],
-    [114, 14],
-    [14, 114],
-    [114, 114],
-    [142, 142],
-    [242, 142],
-    [142, 242],
-    [242, 242],
-  ]) {
-    ctx.fillRect(rx - 2, ry - 2, 4, 4);
+  // Micro tread grating on alternate quadrants
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  for (let i = 0; i < 6; i++) {
+    ctx.fillRect(62 + i * 24, 118, 12, 20);
+    ctx.fillRect(318 + i * 24, 374, 12, 20);
   }
-  ctx.fillStyle = 'rgba(34, 211, 238, 0.28)';
-  ctx.fillRect(118, 125, 20, 6);
-  ctx.fillRect(125, 118, 6, 20);
+
+  // Corner hex bolts / rivets
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+  for (const [rx, ry] of [
+    [24, 24],
+    [232, 24],
+    [24, 232],
+    [232, 232],
+    [280, 24],
+    [488, 24],
+    [280, 232],
+    [488, 232],
+    [24, 280],
+    [232, 280],
+    [24, 488],
+    [232, 488],
+    [280, 280],
+    [488, 280],
+    [280, 488],
+    [488, 488],
+  ]) {
+    ctx.fillRect(rx - 4, ry - 4, 8, 8);
+  }
+
+  // Themed tactical intersection crosshair
+  ctx.fillStyle = theme.floorTick;
+  ctx.fillRect(236, 252, 40, 8);
+  ctx.fillRect(252, 236, 8, 40);
+
+  return canvas;
+}
+
+function createFloorHeightCanvas(): HTMLCanvasElement {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, S, S);
+
+  // Raised center plate inlays
+  ctx.fillStyle = '#dcdcdc';
+  for (const [px, py] of [
+    [28, 28],
+    [284, 28],
+    [28, 284],
+    [284, 284],
+  ]) {
+    ctx.fillRect(px, py, 200, 200);
+  }
+
+  // Recessed seams
+  ctx.strokeStyle = '#303030';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(0, 0, S, S);
+  ctx.beginPath();
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, S);
+  ctx.moveTo(0, 256);
+  ctx.lineTo(S, 256);
+  ctx.stroke();
+
+  // Recessed tread slots
+  ctx.fillStyle = '#555555';
+  for (let i = 0; i < 6; i++) {
+    ctx.fillRect(62 + i * 24, 118, 12, 20);
+    ctx.fillRect(318 + i * 24, 374, 12, 20);
+  }
+
+  // Raised rivets
+  ctx.fillStyle = '#ffffff';
+  for (const [rx, ry] of [
+    [24, 24],
+    [232, 24],
+    [24, 232],
+    [232, 232],
+    [280, 280],
+    [488, 280],
+    [280, 488],
+    [488, 488],
+  ]) {
+    ctx.fillRect(rx - 4, ry - 4, 8, 8);
+  }
 
   return canvas;
 }
 
 function createFloorRoughnessCanvas(): HTMLCanvasElement {
+  const S = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#b4b4b4';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#b8b8b8';
+  ctx.fillRect(0, 0, S, S);
 
-  ctx.fillStyle = '#8e8e8e';
-  ctx.fillRect(10, 10, 108, 108);
-  ctx.fillRect(138, 138, 108, 108);
+  // Slightly shinier polished metal deck insets
+  ctx.fillStyle = '#7e7e7e';
+  ctx.fillRect(20, 20, 216, 216);
+  ctx.fillRect(276, 276, 216, 216);
+  ctx.fillStyle = '#9a9a9a';
+  ctx.fillRect(276, 20, 216, 216);
+  ctx.fillRect(20, 276, 216, 216);
 
-  ctx.strokeStyle = '#dcdcdc';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, 252, 252);
+  // Matte seams
+  ctx.strokeStyle = '#e5e5e5';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(2, 2, S - 4, S - 4);
+  ctx.beginPath();
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, S);
+  ctx.moveTo(0, 256);
+  ctx.lineTo(S, 256);
+  ctx.stroke();
+
   return canvas;
 }
 
-function createWallPanelCanvas(): HTMLCanvasElement {
+function createWallPanelCanvas(theme: SectorTheme): HTMLCanvasElement {
+  const S = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#1e293b');
-  grad.addColorStop(0.5, '#131d31');
-  grad.addColorStop(1, '#0b1120');
+  const grad = ctx.createLinearGradient(0, 0, 0, S);
+  grad.addColorStop(0, theme.wallTop);
+  grad.addColorStop(0.52, theme.wallMid);
+  grad.addColorStop(1, theme.wallBot);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, S, S);
 
-  // Structural vertical ribs
-  ctx.fillStyle = '#0f172a';
-  for (let x = 24; x < 256; x += 48) {
-    ctx.fillRect(x, 12, 10, 232);
+  // Armor horizontal bulkhead split
+  ctx.fillStyle = 'rgba(0,0,0,0.34)';
+  ctx.fillRect(0, 152, S, 10);
+  ctx.fillRect(0, 356, S, 10);
+
+  // Structural vertical armored ribs
+  ctx.fillStyle = 'rgba(4, 8, 16, 0.52)';
+  for (let x = 36; x < S; x += 96) {
+    ctx.fillRect(x, 18, 20, 476);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.fillRect(x + 20, 18, 3, 476);
+    ctx.fillStyle = 'rgba(4, 8, 16, 0.52)';
   }
 
-  // Horizontal cyan conduit stripe
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-  ctx.fillRect(0, 198, 256, 8);
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(2, 2, 252, 252);
+  // Recessed vent louvers on upper bay
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  for (let y = 44; y < 120; y += 16) {
+    ctx.fillRect(72, y, 368, 7);
+  }
+
+  // Lower conduit illuminated accent stripe
+  ctx.fillStyle = theme.wallStripe;
+  ctx.fillRect(0, 396, S, 14);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(0, 401, S, 3);
+
+  // Outer panel bevel frame
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, S - 6, S - 6);
 
   return canvas;
+}
+
+function createWallHeightCanvas(): HTMLCanvasElement {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#a0a0a0';
+  ctx.fillRect(0, 0, S, S);
+
+  // Raised vertical ribs
+  ctx.fillStyle = '#e8e8e8';
+  for (let x = 36; x < S; x += 96) {
+    ctx.fillRect(x, 18, 20, 476);
+  }
+
+  // Recessed bulkhead seams & vents
+  ctx.fillStyle = '#282828';
+  ctx.fillRect(0, 152, S, 10);
+  ctx.fillRect(0, 356, S, 10);
+  for (let y = 44; y < 120; y += 16) {
+    ctx.fillRect(72, y, 368, 7);
+  }
+  ctx.fillRect(0, 396, S, 14);
+
+  return canvas;
+}
+
+function createHazardStripeCanvas(accentHex: string): HTMLCanvasElement {
+  const S = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, S, S);
+
+  ctx.fillStyle = accentHex;
+  ctx.globalAlpha = 0.82;
+  const stripeW = 28;
+  for (let x = -S; x < S * 2; x += stripeW * 2) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + stripeW, 0);
+    ctx.lineTo(x + stripeW - S, S);
+    ctx.lineTo(x - S, S);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Outer dark border band
+  ctx.fillStyle = 'rgba(2, 6, 14, 0.78)';
+  ctx.fillRect(0, 0, S, 22);
+  ctx.fillRect(0, S - 22, S, 22);
+
+  return canvas;
+}
+
+function createServerRackCanvas(accentHex: string): {
+  albedo: HTMLCanvasElement;
+  emissive: HTMLCanvasElement;
+} {
+  const W = 256;
+  const H = 512;
+  const albedo = document.createElement('canvas');
+  albedo.width = W;
+  albedo.height = H;
+  const actx = albedo.getContext('2d')!;
+
+  const emissive = document.createElement('canvas');
+  emissive.width = W;
+  emissive.height = H;
+  const ectx = emissive.getContext('2d')!;
+
+  actx.fillStyle = '#0b101b';
+  actx.fillRect(0, 0, W, H);
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, W, H);
+
+  for (let y = 16; y < H - 16; y += 32) {
+    actx.fillStyle = '#141e30';
+    actx.fillRect(18, y, W - 36, 22);
+    actx.fillStyle = '#070b12';
+    actx.fillRect(28, y + 6, W - 56, 10);
+
+    // Deterministic LED status pips
+    const hash = (y * 37) % 100;
+    if (hash < 72) {
+      ectx.fillStyle = accentHex;
+      ectx.fillRect(36, y + 8, 14, 5);
+      if (hash % 3 === 0) ectx.fillRect(58, y + 8, 8, 5);
+      if (hash % 5 === 0) {
+        ectx.fillStyle = '#f8fafc';
+        ectx.fillRect(W - 58, y + 8, 12, 5);
+      }
+    }
+  }
+
+  return { albedo, emissive };
 }
 
 function createContactShadowCanvas(): HTMLCanvasElement {
@@ -132,8 +414,8 @@ function createContactShadowCanvas(): HTMLCanvasElement {
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(2, 6, 14, 0.78)');
-  grad.addColorStop(0.55, 'rgba(2, 6, 14, 0.35)');
+  grad.addColorStop(0, 'rgba(2, 6, 14, 0.82)');
+  grad.addColorStop(0.55, 'rgba(2, 6, 14, 0.36)');
   grad.addColorStop(1, 'rgba(2, 6, 14, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
@@ -147,7 +429,8 @@ export function createFacilityMaterials(
   cols: number,
   rows: number,
   requestedAnisotropy = 8,
-  translucentGlass = true
+  translucentGlass = true,
+  theme: SectorTheme = SECTOR_THEMES[0]
 ): FacilityMaterials {
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), Math.max(1, requestedAnisotropy));
   const textures: THREE.Texture[] = [];
@@ -165,7 +448,7 @@ export function createFacilityMaterials(
   };
 
   const floorAlbedo = trackTex(
-    new THREE.CanvasTexture(createFloorAlbedoCanvas()),
+    new THREE.CanvasTexture(createFloorAlbedoCanvas(theme)),
     true,
     cols / 2,
     rows / 2
@@ -176,7 +459,33 @@ export function createFacilityMaterials(
     cols / 2,
     rows / 2
   );
-  const wallTex = trackTex(new THREE.CanvasTexture(createWallPanelCanvas()), true, 1, 1);
+  const floorHeight = createFloorHeightCanvas();
+  const floorNormal = trackTex(
+    new THREE.CanvasTexture(createNormalCanvasFromHeight(floorHeight, 2.8)),
+    false,
+    cols / 2,
+    rows / 2
+  );
+
+  const wallTex = trackTex(new THREE.CanvasTexture(createWallPanelCanvas(theme)), true, 1, 1);
+  const wallHeight = createWallHeightCanvas();
+  const wallNormal = trackTex(
+    new THREE.CanvasTexture(createNormalCanvasFromHeight(wallHeight, 2.4)),
+    false,
+    1,
+    1
+  );
+
+  const hazardTex = trackTex(
+    new THREE.CanvasTexture(createHazardStripeCanvas('#f59e0b')),
+    true,
+    1,
+    1
+  );
+
+  const rackCanvases = createServerRackCanvas(theme.accentHexStr);
+  const rackAlbedo = trackTex(new THREE.CanvasTexture(rackCanvases.albedo), true, 1, 1);
+  const rackEmissive = trackTex(new THREE.CanvasTexture(rackCanvases.emissive), true, 1, 1);
 
   const shadowTex = new THREE.CanvasTexture(createContactShadowCanvas());
   shadowTex.colorSpace = THREE.SRGBColorSpace;
@@ -194,57 +503,93 @@ export function createFacilityMaterials(
     new THREE.MeshStandardMaterial({
       map: floorAlbedo,
       roughnessMap: floorRough,
-      roughness: 0.68,
-      metalness: 0.28,
+      normalMap: floorNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.62,
+      metalness: 0.34,
     })
   );
 
   const outerDeckMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x070b14,
-      roughness: 0.88,
-      metalness: 0.15,
+      color: theme.outerDeckHex,
+      roughness: 0.9,
+      metalness: 0.18,
     })
   );
 
   const wallBodyMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: wallTex,
-      roughness: 0.56,
-      metalness: 0.42,
+      normalMap: wallNormal,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.5,
+      metalness: 0.48,
     })
   );
 
   const wallCapMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.28,
-      metalness: 0.78,
+      roughness: 0.26,
+      metalness: 0.82,
     })
   );
 
   const wallTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.75,
-      roughness: 0.25,
-      metalness: 0.6,
+      color: theme.trimHex,
+      emissive: theme.trimEmissiveHex,
+      emissiveIntensity: 0.92,
+      roughness: 0.22,
+      metalness: 0.65,
+    })
+  );
+
+  const emissiveStripMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: theme.trimHex,
+      emissive: theme.trimHex,
+      emissiveIntensity: 1.55,
+      roughness: 0.15,
+      metalness: 0.2,
+    })
+  );
+
+  const hazardStripeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      roughness: 0.62,
+      metalness: 0.22,
+    })
+  );
+
+  const serverRackMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: rackAlbedo,
+      emissiveMap: rackEmissive,
+      emissive: 0xffffff,
+      emissiveIntensity: 1.35,
+      roughness: 0.48,
+      metalness: 0.55,
     })
   );
 
   const useTransmission = !isSoftwareGl && translucentGlass;
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x67e8f9,
-      roughness: 0.08,
-      metalness: 0.05,
-      transmission: useTransmission ? 0.82 : 0,
+      color: theme.glassHex,
+      attenuationColor: new THREE.Color(theme.trimHex),
+      attenuationDistance: 1.2,
+      roughness: 0.06,
+      metalness: 0.04,
+      transmission: useTransmission ? 0.84 : 0,
       transparent: true,
-      opacity: useTransmission ? 0.92 : 0.36,
-      ior: 1.5,
-      thickness: 0.35,
-      clearcoat: useTransmission ? 1.0 : 0.25,
+      opacity: useTransmission ? 0.94 : 0.36,
+      ior: 1.52,
+      thickness: 0.4,
+      clearcoat: useTransmission ? 1.0 : 0.3,
+      clearcoatRoughness: 0.05,
       depthWrite: false,
     })
   );
@@ -254,55 +599,55 @@ export function createFacilityMaterials(
       map: shadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.52,
+      opacity: 0.56,
     })
   );
 
   const darkArmorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x111827,
-      roughness: 0.72,
-      metalness: 0.22,
+      roughness: 0.64,
+      metalness: 0.3,
     })
   );
 
   const matteClothMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.82,
-      metalness: 0.08,
+      roughness: 0.8,
+      metalness: 0.1,
     })
   );
 
   const chromeMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
-      roughness: 0.22,
-      metalness: 0.88,
+      roughness: 0.18,
+      metalness: 0.9,
     })
   );
 
   const guardHullMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x263248,
-      roughness: 0.36,
-      metalness: 0.72,
+      roughness: 0.32,
+      metalness: 0.78,
     })
   );
 
   const guardDarkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x0f172a,
-      roughness: 0.78,
-      metalness: 0.24,
+      roughness: 0.74,
+      metalness: 0.28,
     })
   );
 
   const researcherCoatMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
-      roughness: 0.84,
-      metalness: 0.05,
+      roughness: 0.82,
+      metalness: 0.06,
     })
   );
 
@@ -310,27 +655,34 @@ export function createFacilityMaterials(
     new THREE.MeshStandardMaterial({
       color: suitHex,
       emissive: suitHex,
-      emissiveIntensity: 0.72,
-      roughness: 0.24,
-      metalness: 0.7,
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
+      metalness: 0.75,
     })
   );
 
   const suitVisorMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: suitHex,
       emissive: suitHex,
-      emissiveIntensity: 1.35,
-      roughness: 0.1,
-      metalness: 0.9,
+      emissiveIntensity: 1.55,
+      roughness: 0.08,
+      metalness: 0.88,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      iridescence: isSoftwareGl ? 0 : 0.75,
+      iridescenceIOR: 1.35,
     })
   );
 
+  // HDR emissive color (>1.0) with toneMapped: false so UnrealBloomPass blooms lasers crisply
+  const laserColor = new THREE.Color(0xf43f5e).multiplyScalar(1.9);
   const laserBeamMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
+      color: laserColor,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
+      toneMapped: false,
     })
   );
 
@@ -340,6 +692,9 @@ export function createFacilityMaterials(
     wallBodyMat,
     wallCapMat,
     wallTrimMat,
+    emissiveStripMat,
+    hazardStripeMat,
+    serverRackMat,
     glassMat,
     contactShadowMat,
     darkArmorMat,
@@ -351,7 +706,7 @@ export function createFacilityMaterials(
     suitAccentMat,
     suitVisorMat,
     laserBeamMat,
-    applyQuality: (anisotropy: number, translucentGlass: boolean) => {
+    applyQuality: (anisotropy: number, translucent: boolean) => {
       const clampedAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), Math.max(1, anisotropy));
       textures.forEach((t) => {
         if (t !== shadowTex) {
@@ -359,10 +714,10 @@ export function createFacilityMaterials(
           t.needsUpdate = true;
         }
       });
-      const useTrans = !isSoftwareGl && translucentGlass;
-      glassMat.transmission = useTrans ? 0.82 : 0;
-      glassMat.opacity = useTrans ? 0.92 : 0.36;
-      glassMat.clearcoat = useTrans ? 1.0 : 0.25;
+      const useTrans = !isSoftwareGl && translucent;
+      glassMat.transmission = useTrans ? 0.84 : 0;
+      glassMat.opacity = useTrans ? 0.94 : 0.36;
+      glassMat.clearcoat = useTrans ? 1.0 : 0.3;
       glassMat.needsUpdate = true;
     },
     dispose: () => {

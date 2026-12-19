@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   CharacterState,
   CosmeticSuitId,
@@ -31,6 +36,8 @@ import {
   OperativeRig,
   ResearcherRig,
 } from './models';
+import { createTacticalPostShader, createVisionConeShaderMaterial } from './shaders';
+import { getSectorThemeForMission, SectorTheme } from './themes';
 
 export type CameraPreset = 'TACTICAL' | 'CLOSE' | 'DRONE';
 
@@ -66,7 +73,7 @@ interface CameraUnitRuntime {
   rig: CameraRig;
   coneMesh: THREE.Mesh;
   coneGeo: THREE.BufferGeometry;
-  coneMat: THREE.MeshBasicMaterial;
+  coneMat: THREE.ShaderMaterial;
   worldX: number;
   worldZ: number;
 }
@@ -78,7 +85,7 @@ interface AgentVisual {
   researcherRig?: ResearcherRig;
   coneMesh?: THREE.Mesh;
   coneGeo?: THREE.BufferGeometry;
-  coneMat?: THREE.MeshBasicMaterial;
+  coneMat?: THREE.ShaderMaterial;
   badgeEl: HTMLDivElement;
 }
 
@@ -117,9 +124,10 @@ function createVisionConeResources(
   rays: number,
   color: number,
   opacity: number
-): { geo: THREE.BufferGeometry; mat: THREE.MeshBasicMaterial; mesh: THREE.Mesh } {
+): { geo: THREE.BufferGeometry; mat: THREE.ShaderMaterial; mesh: THREE.Mesh } {
   const vertexCount = rays + 2;
   const positions = new Float32Array(vertexCount * 3);
+  const coneUvs = new Float32Array(vertexCount * 2);
   const indices: number[] = [];
   for (let i = 1; i <= rays; i++) {
     indices.push(0, i, i + 1);
@@ -127,15 +135,10 @@ function createVisionConeResources(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aConeUv', new THREE.BufferAttribute(coneUvs, 2));
   geo.setIndex(indices);
 
-  const mat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+  const mat = createVisionConeShaderMaterial(color, opacity);
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
@@ -147,6 +150,7 @@ export class ThreeMissionEngine {
   private container: HTMLElement;
   private config: ThreeMissionLaunchConfig;
   private mission: Mission;
+  private theme: SectorTheme;
   private isSoftwareGl: boolean;
 
   private renderer: THREE.WebGLRenderer;
@@ -155,6 +159,20 @@ export class ThreeMissionEngine {
   private envMap: THREE.Texture;
   private mats: FacilityMaterials;
   private raycaster = new THREE.Raycaster();
+
+  private composer: EffectComposer | null = null;
+  private renderTarget: THREE.WebGLRenderTarget | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private postPass: ShaderPass | null = null;
+
+  private highDetailGroup = new THREE.Group();
+  private ambientPoints: THREE.Points | null = null;
+  private particleTex: THREE.CanvasTexture | null = null;
+  private particlePositions: Float32Array | null = null;
+  private particleVelocities: Float32Array | null = null;
+  private particleBounds = { w: 48, d: 28 };
+  private rimBaseColor = new THREE.Color(0x6366f1);
+  private rimAlertColor = new THREE.Color(0xf43f5e);
 
   private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
@@ -249,6 +267,8 @@ export class ThreeMissionEngine {
     this.container = container;
     this.config = config;
     this.mission = config.mission;
+    this.theme = getSectorThemeForMission(this.mission.index, this.mission.chapterIndex);
+    this.rimBaseColor.setHex(this.theme.rimLightHex);
     this.isSoftwareGl = detectSoftwareWebGL();
     const s = config.settings;
 
@@ -273,11 +293,11 @@ export class ThreeMissionEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x070b12);
-    this.fogInstance = new THREE.FogExp2(0x070b12, 0.019);
+    this.scene.background = new THREE.Color(this.theme.bgHex);
+    this.fogInstance = new THREE.FogExp2(this.theme.fogHex, 0.0175);
     this.scene.fog = s.volumetricFog ? this.fogInstance : null;
 
-    this.camera = new THREE.PerspectiveCamera(s.fieldOfView, width / height, 0.25, 160);
+    this.camera = new THREE.PerspectiveCamera(s.fieldOfView, width / height, 0.25, 180);
 
     // Studio environment reflection for metallic & glass PBR surfaces
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -296,8 +316,40 @@ export class ThreeMissionEngine {
       cols,
       rows,
       s.anisotropicFiltering,
-      s.translucentGlass
+      s.translucentGlass,
+      this.theme
     );
+
+    // HDR Selective Bloom + Tactical Post-Processing (hardware WebGL only)
+    if (!this.isSoftwareGl) {
+      const dpr = this.computeEffectivePixelRatio(s);
+      this.renderTarget = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * dpr)),
+        Math.max(1, Math.floor(height * dpr)),
+        { type: THREE.HalfFloatType }
+      );
+      this.composer = new EffectComposer(this.renderer, this.renderTarget);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(1, Math.floor((width * dpr) / 2)),
+          Math.max(1, Math.floor((height * dpr) / 2))
+        ),
+        s.bloomStrength,
+        0.42,
+        0.96
+      );
+      this.bloomPass.enabled = s.bloomEnabled;
+      this.composer.addPass(this.bloomPass);
+
+      this.postPass = new ShaderPass(createTacticalPostShader());
+      this.postPass.uniforms.uChromaticEnabled.value = s.chromaticAlert ? 1 : 0;
+      this.composer.addPass(this.postPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     // Floating 3D-projected badge container
     this.overlayLayer = document.createElement('div');
@@ -313,6 +365,7 @@ export class ThreeMissionEngine {
     this.resetRuntimeState();
     this.setupLighting();
     this.buildFacilityGeometry();
+    this.buildAmbientParticles();
     this.buildActorsAndFX();
     this.bindEvents();
 
@@ -413,37 +466,41 @@ export class ThreeMissionEngine {
 
   private setupLighting(): void {
     const s = this.config.settings;
-    // Cool sky / dark navy subterranean bounce
-    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0a101d, s.ambientLightIntensity);
+    // Sector-themed hemisphere sky / subterranean bounce
+    this.hemiLight = new THREE.HemisphereLight(
+      this.theme.hemiSkyHex,
+      this.theme.hemiGroundHex,
+      s.ambientLightIntensity
+    );
     this.scene.add(this.hemiLight);
 
-    // Warm-neutral directional overhead key light
-    this.keyLight = new THREE.DirectionalLight(0xf1f5f9, 1.55);
+    // Overhead key light (only shadow caster for crisp performance)
+    this.keyLight = new THREE.DirectionalLight(this.theme.keyLightHex, 1.58);
     this.keyLight.position.set(14, 24, 16);
     this.keyLight.castShadow = !this.isSoftwareGl && s.shadowQuality !== 'off';
     const mapSz = this.resolveShadowSize(s.shadowQuality);
     this.keyLight.shadow.mapSize.set(mapSz, mapSz);
-    const d = 18;
+    const d = 21;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
     this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 55;
+    this.keyLight.shadow.camera.far = 62;
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    // Indigo rim light for dramatic 3D silhouette edges
-    this.rimLight = new THREE.DirectionalLight(0x6366f1, 0.55);
+    // Sector-themed rim light for dramatic 3D silhouette edges
+    this.rimLight = new THREE.DirectionalLight(this.theme.rimLightHex, 0.68);
     this.rimLight.position.set(-16, 12, -18);
     this.rimLight.visible = s.dynamicLighting;
     this.scene.add(this.rimLight);
 
     // Subtle personal suit light around the operative
     const suitHex = SUIT_COLOR_HEX[this.config.suitColor] ?? 0x06b6d4;
-    this.playerLight = new THREE.PointLight(suitHex, 1.6, 8.5, 1.8);
+    this.playerLight = new THREE.PointLight(suitHex, 1.75, 9.0, 1.8);
     this.playerLight.position.set(this.playerPos.x, 1.5, this.playerPos.y);
     this.playerLight.visible = s.dynamicLighting;
     this.scene.add(this.playerLight);
@@ -481,6 +538,20 @@ export class ThreeMissionEngine {
     }
 
     this.mats.applyQuality(next.anisotropicFiltering, next.translucentGlass);
+    this.highDetailGroup.visible = next.architecturalDetail === 'high';
+    if (this.ambientPoints) {
+      this.ambientPoints.visible = next.ambientParticles;
+      const count =
+        next.particleFxDensity === 'low' ? 100 : next.particleFxDensity === 'high' ? 320 : 200;
+      this.ambientPoints.geometry.setDrawRange(0, count);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = next.bloomEnabled;
+      this.bloomPass.strength = next.bloomStrength;
+    }
+    if (this.postPass) {
+      this.postPass.uniforms.uChromaticEnabled.value = next.chromaticAlert ? 1 : 0;
+    }
     this.handleResize();
   }
 
@@ -619,11 +690,101 @@ export class ThreeMissionEngine {
     const dummy = new THREE.Object3D();
     pylonPositions.forEach(([px, pz], idx) => {
       dummy.position.set(px, 3.8, pz);
+      dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       pylonMesh.setMatrixAt(idx, dummy.matrix);
     });
     pylonMesh.computeBoundingSphere();
     this.scene.add(pylonMesh);
+
+    // High-detail instanced architectural accents (toggled via architecturalDetail === 'high', zero shadow casters)
+    this.highDetailGroup.visible = this.config.settings.architecturalDetail === 'high';
+    this.scene.add(this.highDetailGroup);
+
+    // 1. Corner buttress columns on exposed interior/exterior wall vertices
+    const isWall = (tx: number, ty: number) => grid[ty]?.[tx] === '#';
+    const buttressCoords: Array<{ x: number; z: number }> = [];
+    const topStripCoords: Array<{ x: number; z: number }> = [];
+    for (const wc of wallCoords) {
+      const n = isWall(wc.x, wc.y - 1);
+      const s = isWall(wc.x, wc.y + 1);
+      const w = isWall(wc.x - 1, wc.y);
+      const e = isWall(wc.x + 1, wc.y);
+      const adjCount = (n ? 1 : 0) + (s ? 1 : 0) + (w ? 1 : 0) + (e ? 1 : 0);
+      const isCorner = (n || s) && (w || e) && adjCount < 4;
+      const isEnd = adjCount <= 1;
+      const wx = (wc.x + 0.5) * TILE_SIZE;
+      const wz = (wc.y + 0.5) * TILE_SIZE;
+      if (isCorner || isEnd) {
+        buttressCoords.push({ x: wx, z: wz });
+      } else if ((wc.x + wc.y) % 4 === 0 && adjCount < 4) {
+        topStripCoords.push({ x: wx, z: wz });
+      }
+    }
+    if (buttressCoords.length > 0) {
+      const colGeo = new THREE.BoxGeometry(TILE_SIZE * 1.08, 2.42, TILE_SIZE * 1.08);
+      this.disposableGeos.push(colGeo);
+      const colMesh = new THREE.InstancedMesh(colGeo, this.mats.wallCapMat, buttressCoords.length);
+      buttressCoords.forEach((pt, idx) => {
+        dummy.position.set(pt.x, 1.21, pt.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        colMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      colMesh.computeBoundingSphere();
+      this.highDetailGroup.add(colMesh);
+    }
+    if (topStripCoords.length > 0) {
+      const stripGeo = new THREE.BoxGeometry(TILE_SIZE * 0.65, 0.045, TILE_SIZE * 0.65);
+      this.disposableGeos.push(stripGeo);
+      const stripMesh = new THREE.InstancedMesh(stripGeo, this.mats.emissiveStripMat, topStripCoords.length);
+      topStripCoords.forEach((pt, idx) => {
+        dummy.position.set(pt.x, 2.38, pt.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        stripMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      stripMesh.computeBoundingSphere();
+      this.highDetailGroup.add(stripMesh);
+    }
+
+    // 2. Outer perimeter illuminated server-rack towers
+    const rackPositions: Array<[number, number]> = [];
+    for (let x = 2; x <= worldW - 2; x += 6) {
+      rackPositions.push([x, -4.5], [x, worldD + 4.5]);
+    }
+    for (let z = 3; z <= worldD - 3; z += 6) {
+      rackPositions.push([-4.5, z], [worldW + 4.5, z]);
+    }
+    if (rackPositions.length > 0) {
+      const rackGeo = new THREE.BoxGeometry(1.9, 5.4, 1.9);
+      this.disposableGeos.push(rackGeo);
+      const rackMesh = new THREE.InstancedMesh(rackGeo, this.mats.serverRackMat, rackPositions.length);
+      rackPositions.forEach(([rx, rz], idx) => {
+        const hScale = 0.8 + ((idx * 17) % 5) * 0.14;
+        dummy.position.set(rx, 2.7 * hScale - 0.04, rz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, hScale, 1);
+        dummy.updateMatrix();
+        rackMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      rackMesh.computeBoundingSphere();
+      this.highDetailGroup.add(rackMesh);
+    }
+
+    // 3. Elevated perimeter gantry beams with glowing emissive light bars
+    const gantryGeoX = new THREE.BoxGeometry(worldW + 14, 0.45, 0.55);
+    const barGeoX = new THREE.BoxGeometry(worldW + 12, 0.08, 0.16);
+    this.disposableGeos.push(gantryGeoX, barGeoX);
+    for (const gz of [-6, worldD + 6]) {
+      const beam = new THREE.Mesh(gantryGeoX, this.mats.guardDarkMat);
+      beam.position.set(worldW / 2, 7.6, gz);
+      const bar = new THREE.Mesh(barGeoX, this.mats.emissiveStripMat);
+      bar.position.set(worldW / 2, 7.34, gz);
+      this.highDetailGroup.add(beam, bar);
+    }
 
     // Interactable terminals, shards, switches, clues, extraction pad
     for (const item of this.mission.interactables) {
@@ -635,6 +796,65 @@ export class ThreeMissionEngine {
     }
   }
 
+  private buildAmbientParticles(): void {
+    const rows = this.mission.tileGrid.length;
+    const cols = this.mission.tileGrid[0]?.length ?? 22;
+    const worldW = cols * TILE_SIZE;
+    const worldD = rows * TILE_SIZE;
+    this.particleBounds = { w: worldW + 8, d: worldD + 8 };
+
+    const maxCount = 320;
+    const positions = new Float32Array(maxCount * 3);
+    const velocities = new Float32Array(maxCount * 3);
+    for (let i = 0; i < maxCount; i++) {
+      positions[i * 3] = Math.random() * this.particleBounds.w - 4;
+      positions[i * 3 + 1] = 0.25 + Math.random() * 5.2;
+      positions[i * 3 + 2] = Math.random() * this.particleBounds.d - 4;
+      velocities[i * 3] = (Math.random() - 0.5) * 0.28;
+      velocities[i * 3 + 1] = 0.08 + Math.random() * 0.18;
+      velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.28;
+    }
+    this.particlePositions = positions;
+    this.particleVelocities = velocities;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const s = this.config.settings;
+    const initialCount =
+      s.particleFxDensity === 'low' ? 100 : s.particleFxDensity === 'high' ? 320 : 200;
+    geo.setDrawRange(0, initialCount);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+
+    this.particleTex = new THREE.CanvasTexture(canvas);
+    this.particleTex.colorSpace = THREE.SRGBColorSpace;
+    this.particleTex.needsUpdate = true;
+
+    const mat = new THREE.PointsMaterial({
+      color: this.theme.particleHex,
+      map: this.particleTex,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.ambientPoints = new THREE.Points(geo, mat);
+    this.ambientPoints.frustumCulled = false;
+    this.ambientPoints.visible = s.ambientParticles;
+    this.scene.add(this.ambientPoints);
+  }
+
   private buildLaserBarrier(tx: number, ty: number, grid: string[]): void {
     const cx = (tx + 0.5) * TILE_SIZE;
     const cz = (ty + 0.5) * TILE_SIZE;
@@ -643,6 +863,13 @@ export class ThreeMissionEngine {
     const group = new THREE.Group();
     group.position.set(cx, 0, cz);
     if (vertical) group.rotation.y = Math.PI / 2;
+
+    const stripGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.94, TILE_SIZE * 0.42);
+    this.disposableGeos.push(stripGeo);
+    const strip = new THREE.Mesh(stripGeo, this.mats.hazardStripeMat);
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.y = 0.012;
+    group.add(strip);
 
     const postGeo = new THREE.CylinderGeometry(0.08, 0.1, 1.75, 8);
     this.disposableGeos.push(postGeo);
@@ -721,7 +948,7 @@ export class ThreeMissionEngine {
       rig.root.position.set(wx, 0, wz);
       this.scene.add(rig.root);
 
-      const cone = createVisionConeResources(coneRays, 0xf43f5e, 0.22);
+      const cone = createVisionConeResources(coneRays, 0xf43f5e, 0.3);
       this.scene.add(cone.mesh);
 
       this.cameraUnits.push({
@@ -750,7 +977,7 @@ export class ThreeMissionEngine {
         guardRig.root.position.set(runtime.x, 0, runtime.y);
         this.scene.add(guardRig.root);
 
-        const cone = createVisionConeResources(coneRays, 0xf43f5e, 0.22);
+        const cone = createVisionConeResources(coneRays, 0xf43f5e, 0.3);
         this.scene.add(cone.mesh);
 
         this.agentVisuals.push({
@@ -955,6 +1182,15 @@ export class ThreeMissionEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    if (this.composer) {
+      const dpr = this.computeEffectivePixelRatio(this.config.settings);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+      this.bloomPass?.resolution.set(
+        Math.max(1, Math.floor((width * dpr) / 2)),
+        Math.max(1, Math.floor((height * dpr) / 2))
+      );
+    }
   }
 
   public setCameraPreset(preset: CameraPreset): void {
@@ -1189,6 +1425,7 @@ export class ThreeMissionEngine {
         interactableId: item.id,
         title: item.label,
         puzzleType: item.puzzleType ?? 'circuit',
+        nodeCount: item.nodeCount,
       });
       return;
     }
@@ -1292,7 +1529,16 @@ export class ThreeMissionEngine {
     }
 
     this.updateVisualsAndCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    const s = this.config.settings;
+    if (this.composer && !this.isSoftwareGl && (s.bloomEnabled || s.chromaticAlert)) {
+      if (this.postPass) {
+        this.postPass.uniforms.uTime.value = this.elapsedSec;
+        this.postPass.uniforms.uAlert.value = THREE.MathUtils.clamp(this.alertLevel / 100, 0, 1);
+      }
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.updateProjectedBadges();
 
     if (this.config.settings.showPerfOverlay && this.config.callbacks.onPerfSample) {
@@ -1616,16 +1862,20 @@ export class ThreeMissionEngine {
         const col = readyExtract ? 0x10b981 : 0x475569;
         entry.rig.accentMat?.color.setHex(col);
         entry.rig.accentMat?.emissive.setHex(col);
-        if (entry.rig.beacon) {
-          (entry.rig.beacon.material as THREE.MeshBasicMaterial).opacity = readyExtract
-            ? 0.28 + Math.sin(this.elapsedSec * 4) * 0.08
-            : 0.07;
+        if (entry.rig.ring) entry.rig.ring.rotation.z += 0.7 * dt;
+        if (entry.rig.outerRing) entry.rig.outerRing.rotation.z -= 1.05 * dt;
+        if (entry.rig.holoMat) {
+          entry.rig.holoMat.uniforms.uTime.value = this.elapsedSec;
+          entry.rig.holoMat.uniforms.uColor.value.setHex(readyExtract ? 0x10b981 : 0x64748b);
+          entry.rig.holoMat.uniforms.uOpacity.value = readyExtract
+            ? 0.42 + Math.sin(this.elapsedSec * 4) * 0.1
+            : 0.09;
         }
       } else if (entry.def.type === 'fragment') {
         entry.rig.root.visible = !done;
         if (!done && entry.rig.beacon && entry.rig.ring) {
           entry.rig.beacon.rotation.y += 1.8 * dt;
-          entry.rig.beacon.position.y = 0.72 + Math.sin(this.elapsedSec * 3.2) * 0.1;
+          entry.rig.beacon.position.y = 0.76 + Math.sin(this.elapsedSec * 3.2) * 0.1;
           entry.rig.ring.rotation.x += 1.5 * dt;
           entry.rig.ring.rotation.y += 1.1 * dt;
         }
@@ -1633,6 +1883,11 @@ export class ThreeMissionEngine {
         if (done) {
           entry.rig.accentMat?.color.setHex(0x10b981);
           entry.rig.accentMat?.emissive.setHex(0x10b981);
+        }
+        if (entry.rig.holoMat) {
+          entry.rig.holoMat.uniforms.uTime.value = this.elapsedSec;
+          entry.rig.holoMat.uniforms.uOpacity.value = done ? 0.08 : 0.28;
+          if (done) entry.rig.holoMat.uniforms.uColor.value.setHex(0x10b981);
         }
         if (entry.rig.beacon) {
           entry.rig.beacon.rotation.y += 1.5 * dt;
@@ -1643,7 +1898,7 @@ export class ThreeMissionEngine {
       }
     }
 
-    // 7. Security Cameras + Raycasted 3D Cones
+    // 7. Security Cameras + Raycasted GLSL 3D Cones
     for (const cam of this.cameraUnits) {
       cam.rig.gimbal.rotation.y = Math.PI / 2 - cam.currentAngleRad;
       const active = cam.disabledTimer <= 0;
@@ -1651,6 +1906,7 @@ export class ThreeMissionEngine {
       cam.rig.ledMat.emissive.setHex(active ? 0xf43f5e : 0x334155);
       cam.coneMesh.visible = active;
       if (active) {
+        cam.coneMat.uniforms.uTime.value = this.elapsedSec;
         this.updateVisionConeGeometry(
           cam.coneGeo,
           cam.worldX,
@@ -1662,7 +1918,7 @@ export class ThreeMissionEngine {
       }
     }
 
-    // 8. Guards & Researchers + Raycasted 3D Cones
+    // 8. Guards & Researchers + Raycasted GLSL 3D Cones
     for (const ag of this.agentVisuals) {
       const r = ag.runtime;
       if (ag.guardRig) {
@@ -1684,12 +1940,18 @@ export class ThreeMissionEngine {
         ag.guardRig.beaconMat.emissive.setHex(stateColor);
         ag.guardRig.visorMat.color.setHex(stateColor);
         ag.guardRig.visorMat.emissive.setHex(stateColor);
+        if (ag.guardRig.thrusterMat) {
+          ag.guardRig.thrusterMat.opacity = active
+            ? 0.58 + Math.sin(this.elapsedSec * 14 + r.y) * 0.18
+            : 0.08;
+        }
 
         if (ag.coneMesh && ag.coneGeo && ag.coneMat) {
           ag.coneMesh.visible = active;
           if (active) {
-            ag.coneMat.color.setHex(stateColor);
-            ag.coneMat.opacity = r.state === 'FOLLOW' ? 0.34 : 0.22;
+            ag.coneMat.uniforms.uColor.value.setHex(stateColor);
+            ag.coneMat.uniforms.uOpacity.value = r.state === 'FOLLOW' ? 0.48 : 0.3;
+            ag.coneMat.uniforms.uTime.value = this.elapsedSec;
             this.updateVisionConeGeometry(
               ag.coneGeo,
               r.x,
@@ -1714,6 +1976,38 @@ export class ThreeMissionEngine {
       }
     }
 
+    // 8b. Alert-driven rim light shift & ambient atmospheric dust drift (zero GC)
+    const alertNorm = THREE.MathUtils.clamp(this.alertLevel / 100, 0, 1);
+    this.rimLight.color.copy(this.rimBaseColor).lerp(this.rimAlertColor, alertNorm * 0.85);
+    this.rimLight.intensity = 0.68 + alertNorm * 0.55;
+
+    if (
+      this.ambientPoints &&
+      this.ambientPoints.visible &&
+      this.particlePositions &&
+      this.particleVelocities &&
+      !this.isPaused
+    ) {
+      const pos = this.particlePositions;
+      const vel = this.particleVelocities;
+      const bw = this.particleBounds.w;
+      const bd = this.particleBounds.d;
+      const count = this.ambientPoints.geometry.drawRange.count;
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        pos[i3] += vel[i3] * dt;
+        pos[i3 + 1] += vel[i3 + 1] * dt;
+        pos[i3 + 2] += vel[i3 + 2] * dt;
+        if (pos[i3 + 1] > 5.6) pos[i3 + 1] = 0.2;
+        if (pos[i3] < -4) pos[i3] += bw;
+        else if (pos[i3] > bw - 4) pos[i3] -= bw;
+        if (pos[i3 + 2] < -4) pos[i3 + 2] += bd;
+        else if (pos[i3 + 2] > bd - 4) pos[i3 + 2] -= bd;
+      }
+      (this.ambientPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate =
+        true;
+    }
+
     // 9. Smooth Damped 3D Camera Rig
     this.updateCameraTransform(dt);
   }
@@ -1734,10 +2028,19 @@ export class ThreeMissionEngine {
     const horiz = Math.cos(this.currentPitch) * this.currentDist;
     const height = Math.sin(this.currentPitch) * this.currentDist;
 
+    // Subtle micro camera shake while detected (respecting reducedMotion)
+    let shakeX = 0;
+    let shakeZ = 0;
+    if (this.characterState === 'DETECTED' && !this.config.settings.reducedMotion && !this.isPaused) {
+      const amp = 0.06 + (this.alertLevel / 100) * 0.08;
+      shakeX = Math.sin(this.elapsedSec * 42) * amp;
+      shakeZ = Math.cos(this.elapsedSec * 37) * amp;
+    }
+
     this.camera.position.set(
-      this.camFocusX + Math.sin(this.cameraYaw) * horiz,
+      this.camFocusX + Math.sin(this.cameraYaw) * horiz + shakeX,
       height,
-      this.camFocusZ + Math.cos(this.cameraYaw) * horiz
+      this.camFocusZ + Math.cos(this.cameraYaw) * horiz + shakeZ
     );
     this.camera.lookAt(this.camFocusX, 0.75, this.camFocusZ);
   }
@@ -1751,38 +2054,47 @@ export class ThreeMissionEngine {
     fovRad: number
   ): void {
     const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+    const uvAttr = geo.getAttribute('aConeUv') as THREE.BufferAttribute;
     const rays = posAttr.count - 2;
     const startAngle = dirRad - fovRad / 2;
     const yLevel = 0.07;
+    const invRange = rangeWorld > 0.001 ? 1 / rangeWorld : 1;
 
     posAttr.setXYZ(0, ox, yLevel, oz);
+    uvAttr.setXY(0, 0, 0.5);
+
+    const originTx = Math.floor(ox / TILE_SIZE);
+    const originTy = Math.floor(oz / TILE_SIZE);
+    const steps = Math.max(12, Math.ceil(rangeWorld / 0.35));
 
     for (let i = 0; i <= rays; i++) {
       const a = startAngle + (fovRad * i) / rays;
       const cosA = Math.cos(a);
       const sinA = Math.sin(a);
+      let hitDist = rangeWorld;
       let hitX = ox + cosA * rangeWorld;
       let hitZ = oz + sinA * rangeWorld;
 
-      const originTx = Math.floor(ox / TILE_SIZE);
-      const originTy = Math.floor(oz / TILE_SIZE);
-      const steps = Math.max(12, Math.ceil(rangeWorld / 0.35));
       for (let s = 1; s <= steps; s++) {
-        const sx = ox + cosA * ((rangeWorld * s) / steps);
-        const sz = oz + sinA * ((rangeWorld * s) / steps);
+        const d = (rangeWorld * s) / steps;
+        const sx = ox + cosA * d;
+        const sz = oz + sinA * d;
         const tx = Math.floor(sx / TILE_SIZE);
         const ty = Math.floor(sz / TILE_SIZE);
         if (tx === originTx && ty === originTy) continue;
         if (this.blocksVisionTile(tx, ty)) {
+          hitDist = d;
           hitX = sx;
           hitZ = sz;
           break;
         }
       }
       posAttr.setXYZ(i + 1, hitX, yLevel, hitZ);
+      uvAttr.setXY(i + 1, hitDist * invRange, i / rays);
     }
 
     posAttr.needsUpdate = true;
+    uvAttr.needsUpdate = true;
   }
 
   private updateProjectedBadges(): void {
@@ -1887,7 +2199,7 @@ export class ThreeMissionEngine {
         (i) =>
           i.type === 'switch' &&
           this.completedInteractables.has(i.id) &&
-          i.linkedId?.includes('door-5a')
+          (i.linkedId?.includes('door-5a') || i.linkedId?.includes('laser'))
       ) && !this.openDoors.has('door-6')
     );
   }
@@ -2037,7 +2349,11 @@ export class ThreeMissionEngine {
     this.resizeObserver.disconnect();
 
     this.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+      if (
+        obj instanceof THREE.Mesh ||
+        obj instanceof THREE.InstancedMesh ||
+        obj instanceof THREE.Points
+      ) {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
           obj.material.forEach((m) => m.dispose());
@@ -2049,6 +2365,11 @@ export class ThreeMissionEngine {
 
     this.disposableGeos.forEach((g) => g.dispose());
     this.disposableMats.forEach((m) => m.dispose());
+    this.particleTex?.dispose();
+    this.bloomPass?.dispose();
+    this.postPass?.dispose();
+    this.composer?.dispose();
+    this.renderTarget?.dispose();
     this.mats.dispose();
     this.envMap.dispose();
     this.renderer.dispose();

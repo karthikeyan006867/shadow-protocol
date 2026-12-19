@@ -11,12 +11,12 @@ import { buildAuthHeaders } from '../authentication/clerkSession';
 import { DEFAULT_SETTINGS, loadLocalSettings, saveGuestProfile, saveLocalSettings } from '../storage/localProgress';
 
 export function levelFromXp(xp: number): number {
-  return Math.min(100, Math.floor(xp / 250) + 1);
+  return Math.min(250, Math.floor(xp / 350) + 1);
 }
 
 export function xpProgressInLevel(xp: number): { current: number; required: number; pct: number } {
-  const current = xp % 250;
-  return { current, required: 250, pct: Math.min(100, Math.round((current / 250) * 100)) };
+  const current = xp % 350;
+  return { current, required: 350, pct: Math.min(100, Math.round((current / 350) * 100)) };
 }
 
 export async function loadOrCreateClerkProfile(clerkUser: {
@@ -48,8 +48,12 @@ export async function loadOrCreateClerkProfile(clerkUser: {
     });
     if (res.ok) {
       const data = (await res.json()) as { profile: Player };
-      saveLocalSettings(data.profile.settings);
-      return data.profile;
+      const mergedProfile: Player = {
+        ...data.profile,
+        settings: { ...DEFAULT_SETTINGS, ...(data.profile.settings ?? {}) },
+      };
+      saveLocalSettings(mergedProfile.settings);
+      return mergedProfile;
     }
   } catch {
     // Offline fallback below
@@ -111,7 +115,10 @@ export async function updateProfileSettingsAndAppearance(
     });
     if (res.ok) {
       const data = (await res.json()) as { profile: Player };
-      return data.profile;
+      return {
+        ...data.profile,
+        settings: { ...DEFAULT_SETTINGS, ...(data.profile.settings ?? {}) },
+      };
     }
   } catch {
     // Preserve local state if offline
@@ -136,18 +143,23 @@ export function evaluateAchievements(
   };
 
   if (result.success) {
+    const missionObj = CAMPAIGN_MISSIONS.find((m) => m.id === result.missionId);
     if (result.missionId === 'mission-01') grant('ach-first-contact');
     if (result.timesDetected === 0) grant('ach-ghost-run');
     if (difficulty === 'HARD') grant('ach-hard-mode');
-    if (['mission-03', 'mission-07', 'mission-09', 'mission-10'].includes(result.missionId)) {
+    if (missionObj?.hasSocialDeception) {
       grant('ach-decoy-hunter');
     }
-    if (['mission-04', 'mission-05', 'mission-07', 'mission-08', 'mission-10'].includes(result.missionId)) {
+    if (missionObj?.interactables.some((i) => i.type === 'puzzle_terminal')) {
       grant('ach-puzzle-master');
     }
     const totalCleared = new Set([...player.completedMissions, result.missionId]).size;
     if (totalCleared >= 5) grant('ach-halfway');
-    if (result.missionId === 'mission-10') grant('ach-shadow-protocol');
+    if (result.missionId === 'mission-10' || totalCleared >= 10) grant('ach-shadow-protocol');
+    if (totalCleared >= 25) grant('ach-veteran-25');
+    if (totalCleared >= 50) grant('ach-master-50');
+    if (totalCleared >= 75) grant('ach-phantom-75');
+    if (totalCleared >= 100 || result.missionId === 'mission-100') grant('ach-centurion-100');
   }
 
   return newly;
@@ -159,19 +171,20 @@ export async function recordMissionOutcome(
   difficulty: 'EASY' | 'NORMAL' | 'HARD'
 ): Promise<{ updatedPlayer: Player; newlyUnlocked: Achievement[] }> {
   const newlyUnlocked = evaluateAchievements(player, result, difficulty);
-  const cappedXp = Math.min(600, Math.max(0, result.xpEarned));
+  const cappedXp = Math.min(2500, Math.max(0, result.xpEarned));
   const nextXp = player.experience + cappedXp;
-  const nextLevel = Math.min(player.level + 2, levelFromXp(nextXp));
+  const nextLevel = Math.min(player.level + 4, levelFromXp(nextXp));
+  const totalMissions = CAMPAIGN_MISSIONS.length;
 
   const nextCompleted =
     result.success && !player.completedMissions.includes(result.missionId)
-      ? [...player.completedMissions, result.missionId].slice(0, 10)
+      ? [...player.completedMissions, result.missionId].slice(0, totalMissions)
       : player.completedMissions;
 
   const missionObj = CAMPAIGN_MISSIONS.find((m) => m.id === result.missionId);
   const nextProgress =
     result.success && missionObj
-      ? Math.min(10, Math.max(player.campaignProgress, missionObj.index))
+      ? Math.min(totalMissions, Math.max(player.campaignProgress, missionObj.index))
       : player.campaignProgress;
 
   const prevBest = player.missionBestTimes[result.missionId];
@@ -223,7 +236,13 @@ export async function recordMissionOutcome(
     });
     if (res.ok) {
       const data = (await res.json()) as { profile: Player };
-      return { updatedPlayer: data.profile, newlyUnlocked };
+      return {
+        updatedPlayer: {
+          ...data.profile,
+          settings: { ...DEFAULT_SETTINGS, ...(data.profile.settings ?? {}) },
+        },
+        newlyUnlocked,
+      };
     }
   } catch {
     // Keep offline progression resilient

@@ -1,4 +1,4 @@
-import { ChatMessage, Player, Room } from '../../types/game';
+import { ChatMessage, Player, Room, SabotageType, SecurityTier } from '../../types/game';
 import { buildAuthHeaders, getClerkBearerToken } from '../authentication/clerkSession';
 
 export interface CreateRoomInput {
@@ -6,6 +6,7 @@ export interface CreateRoomInput {
   maxPlayers: number;
   mapId: string;
   durationMinutes: number;
+  securityTier?: SecurityTier;
 }
 
 export interface MultiplayerCallbacks {
@@ -23,6 +24,9 @@ export interface MultiplayerTransport {
   setReady: (roomId: string, uid: string, ready: boolean) => Promise<void>;
   startMatch: (roomId: string, hostUid: string) => Promise<void>;
   completeObjective: (roomId: string, uid: string) => Promise<void>;
+  jamCameras: (roomId: string, uid: string) => Promise<void>;
+  clearSabotage: (roomId: string, uid: string) => Promise<void>;
+  triggerSabotage: (roomId: string, uid: string, sabotageType: Exclude<SabotageType, 'NONE'>) => Promise<void>;
   callDiscussion: (roomId: string, uid: string, reason: string) => Promise<void>;
   castVote: (roomId: string, uid: string, targetUid: string) => Promise<void>;
   sendChat: (roomId: string, player: Player, text: string) => Promise<void>;
@@ -105,6 +109,22 @@ export class WebSocketMultiplayerTransport implements MultiplayerTransport {
 
   public async completeObjective(roomId: string, uid: string): Promise<void> {
     this.emitWs({ type: 'match:objective', roomId, uid });
+  }
+
+  public async jamCameras(roomId: string, uid: string): Promise<void> {
+    this.emitWs({ type: 'match:jam_cameras', roomId, uid });
+  }
+
+  public async clearSabotage(roomId: string, uid: string): Promise<void> {
+    this.emitWs({ type: 'match:clear_sabotage', roomId, uid });
+  }
+
+  public async triggerSabotage(
+    roomId: string,
+    uid: string,
+    sabotageType: Exclude<SabotageType, 'NONE'>
+  ): Promise<void> {
+    this.emitWs({ type: 'match:sabotage', roomId, uid, sabotageType });
   }
 
   public async callDiscussion(roomId: string, uid: string, reason: string): Promise<void> {
@@ -213,6 +233,22 @@ export class ServerlessMultiplayerTransport implements MultiplayerTransport {
     await this.postAction({ type: 'match:objective', roomId, uid });
   }
 
+  public async jamCameras(roomId: string, uid: string): Promise<void> {
+    await this.postAction({ type: 'match:jam_cameras', roomId, uid });
+  }
+
+  public async clearSabotage(roomId: string, uid: string): Promise<void> {
+    await this.postAction({ type: 'match:clear_sabotage', roomId, uid });
+  }
+
+  public async triggerSabotage(
+    roomId: string,
+    uid: string,
+    sabotageType: Exclude<SabotageType, 'NONE'>
+  ): Promise<void> {
+    await this.postAction({ type: 'match:sabotage', roomId, uid, sabotageType });
+  }
+
   public async callDiscussion(roomId: string, uid: string, reason: string): Promise<void> {
     await this.postAction({ type: 'match:report', roomId, uid, reason });
   }
@@ -290,6 +326,9 @@ class OfflineMultiplayerFallback implements MultiplayerTransport {
   public async setReady(): Promise<void> {}
   public async startMatch(): Promise<void> {}
   public async completeObjective(): Promise<void> {}
+  public async jamCameras(): Promise<void> {}
+  public async clearSabotage(): Promise<void> {}
+  public async triggerSabotage(): Promise<void> {}
   public async callDiscussion(): Promise<void> {}
   public async castVote(): Promise<void> {}
   public async sendChat(): Promise<void> {}

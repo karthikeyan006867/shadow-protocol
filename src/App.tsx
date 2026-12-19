@@ -290,7 +290,11 @@ const AppContent: React.FC<AppContentProps> = ({
       )}
 
       {screen === 'multiplayer' && player && (
-        <MultiplayerLobbyScreen player={player} initialInviteCode={inviteRoomCode} />
+        <MultiplayerLobbyScreen
+          player={player}
+          initialInviteCode={inviteRoomCode}
+          onUpdateSettings={handleUpdateSettings}
+        />
       )}
 
       {screen === 'friends' && player && (

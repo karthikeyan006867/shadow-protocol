@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Award, Check, Clock, Shield, Trophy } from 'lucide-react';
-import { ACHIEVEMENTS_CATALOG } from '../../game/maps/campaignMissions';
+import { ACHIEVEMENTS_CATALOG, CAMPAIGN_MISSIONS } from '../../game/maps/campaignMissions';
 import { fetchMatchHistory, xpProgressInLevel } from '../../services/database/profileService';
 import { AVATAR_ASSETS, COSMETIC_SUITS } from '../../services/storage/localProgress';
 import { AvatarId, CosmeticSuitId, Match, Player } from '../../types/game';
@@ -192,7 +192,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <div className="bg-[#0e1422] border border-slate-800 rounded-xl p-4">
               <Shield className="w-4 h-4 text-cyan-400 mb-2" />
               <p className="text-2xl font-bold text-white font-mono-tabular">
-                {player.completedMissions.length}/10
+                {player.completedMissions.length}/{CAMPAIGN_MISSIONS.length}
               </p>
               <p className="text-xs text-slate-400">Missions Cleared</p>
             </div>

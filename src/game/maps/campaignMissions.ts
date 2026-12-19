@@ -1,4 +1,5 @@
 import { Achievement, Mission } from '../../types/game';
+import { generateExtendedCampaignMissions } from './campaignGenerator';
 
 /**
  * Tile legend:
@@ -904,6 +905,7 @@ export const CAMPAIGN_MISSIONS: Mission[] = [
       { id: 'obj-10e', title: 'Complete Shadow Protocol', description: 'Reach the southeast Extraction Pad to finish the campaign.', type: 'extract', primary: true, targetId: 'ext-10', requiredCount: 1 },
     ],
   },
+  ...generateExtendedCampaignMissions(),
 ];
 
 export const ACHIEVEMENTS_CATALOG: Achievement[] = [
@@ -912,7 +914,11 @@ export const ACHIEVEMENTS_CATALOG: Achievement[] = [
   { id: 'ach-decoy-hunter', title: 'Signal Analyst', description: 'Correctly unmask an AI Decoy during a mission.', icon: 'ScanSearch', requirement: 'Identify a Decoy', reward: 100 },
   { id: 'ach-puzzle-master', title: 'Circuit Breaker', description: 'Decrypt a logic puzzle terminal.', icon: 'Cpu', requirement: 'Solve any terminal puzzle', reward: 75 },
   { id: 'ach-halfway', title: 'Deep Cover', description: 'Complete 5 campaign missions.', icon: 'Layers', requirement: '5 missions cleared', reward: 150 },
-  { id: 'ach-shadow-protocol', title: 'Shadow Protocol', description: 'Complete all 10 campaign missions.', icon: 'Award', requirement: 'Clear OP-10', reward: 350 },
+  { id: 'ach-shadow-protocol', title: 'Shadow Protocol', description: 'Complete Sector I (10 campaign missions).', icon: 'Award', requirement: 'Clear OP-10 or 10 missions', reward: 350 },
+  { id: 'ach-veteran-25', title: 'Quartermaster', description: 'Clear 25 campaign missions across the complex.', icon: 'Shield', requirement: '25 missions cleared', reward: 500 },
+  { id: 'ach-master-50', title: 'Ghost of Meridian', description: 'Clear 50 campaign missions across Sectors I–V.', icon: 'Award', requirement: '50 missions cleared', reward: 900 },
+  { id: 'ach-phantom-75', title: 'Cipher Sovereign', description: 'Clear 75 campaign missions.', icon: 'Crosshair', requirement: '75 missions cleared', reward: 1400 },
+  { id: 'ach-centurion-100', title: 'Omega Centurion', description: 'Complete all 100 campaign missions including OP-100.', icon: 'Award', requirement: '100 missions cleared', reward: 2500 },
   { id: 'ach-hard-mode', title: 'Black Ops Standard', description: 'Clear any mission on HARD difficulty.', icon: 'Crosshair', requirement: 'Win on HARD', reward: 150 },
   { id: 'ach-multiplayer', title: 'Network Operative', description: 'Participate in an online multiplayer match.', icon: 'Radio', requirement: 'Play 1 multiplayer match', reward: 100 },
 ];

@@ -5,10 +5,16 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { verifyClerkBearer } from './lib/serverAuth.ts';
 import {
+  applyRoomAction,
+  createInitialSurveillance,
+  normalizeSecurityTier,
+  serializeRoomForPlayer,
+  tickRoomSurveillance,
+} from './lib/roomActions.ts';
+import {
   acceptFriendRequest,
   cleanupExpiredRooms,
   createFriendRequest,
-  deleteRoom,
   getFriendshipsForUser,
   getLeaderboardPage,
   getMatchesForUser,
@@ -40,31 +46,7 @@ function makeCode(): string {
   return out;
 }
 
-function sanitizeChat(text: string): string {
-  return text
-    .replace(/https?:\/\/\S+/gi, '[link removed]')
-    .replace(/[<>]/g, '')
-    .trim()
-    .slice(0, 240);
-}
 
-function serializeRoomForPlayer(room: ServerRoom, uid: string) {
-  return {
-    id: room.id,
-    hostId: room.hostId,
-    roomCode: room.roomCode,
-    visibility: room.visibility,
-    playerCount: room.players.length,
-    maxPlayers: room.maxPlayers,
-    status: room.status,
-    phase: room.phase,
-    mapId: room.mapId,
-    durationMinutes: room.durationMinutes,
-    winner: room.winner,
-    players: room.players,
-    myRole: room.privateRoles[uid],
-  };
-}
 
 function broadcastRoom(room: ServerRoom): void {
   const conns = roomSockets.get(room.id);
@@ -88,6 +70,28 @@ function broadcastChat(room: ServerRoom): void {
 setInterval(() => {
   void cleanupExpiredRooms().catch(() => {});
 }, 5 * 60 * 1000);
+
+// Live surveillance tick for active WebSocket rooms (sweeps, passive alert, lockdown)
+setInterval(async () => {
+  const activeIds = Array.from(roomSockets.keys());
+  for (const roomId of activeIds) {
+    const conns = roomSockets.get(roomId);
+    if (!conns || conns.size === 0) {
+      roomSockets.delete(roomId);
+      continue;
+    }
+    try {
+      const room = await getRoomById(roomId);
+      if (!room) continue;
+      if (room.phase === 'objectives' && tickRoomSurveillance(room)) {
+        await saveRoom(room);
+        broadcastRoom(room);
+      }
+    } catch {
+      // Ignore transient tick errors
+    }
+  }
+}, 2000);
 
 async function startServer() {
   const app = express();
@@ -347,6 +351,8 @@ async function startServer() {
     }
 
     const id = `room_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const maxPlayers = Math.min(8, Math.max(4, Number(body.maxPlayers || 6)));
+    const securityTier = normalizeSecurityTier(body.securityTier);
     const room: ServerRoom = {
       id,
       hostId,
@@ -354,7 +360,7 @@ async function startServer() {
       visibility: ['public', 'private', 'friends'].includes(String(body.visibility))
         ? (body.visibility as ServerRoom['visibility'])
         : 'public',
-      maxPlayers: Math.min(8, Math.max(4, Number(body.maxPlayers || 6))),
+      maxPlayers,
       status: 'waiting',
       phase: 'lobby',
       mapId: typeof body.mapId === 'string' ? body.mapId.slice(0, 40) : 'mission-03',
@@ -373,6 +379,7 @@ async function startServer() {
       ],
       privateRoles: {},
       chat: [],
+      surveillance: createInitialSurveillance(securityTier, maxPlayers),
       expiresAt: Date.now() + 2 * 60 * 60 * 1000,
     };
 
@@ -489,121 +496,41 @@ async function startServer() {
         const room = await getRoomById(roomId);
         if (!room) return;
 
-        if (type === 'room:ready') {
-          const p = room.players.find((pl) => pl.uid === effectiveUid);
-          if (p) p.ready = Boolean(msg.ready);
-          await saveRoom(room);
-          broadcastRoom(room);
-        } else if (type === 'room:start') {
-          if (room.hostId !== effectiveUid) return;
-          if (room.players.length < 2) {
-            ws.send(JSON.stringify({ type: 'error', error: 'Need at least 2 operatives to launch.' }));
-            return;
-          }
-          const decoyIdx = Math.floor(Math.random() * room.players.length);
-          room.privateRoles = {};
-          room.players.forEach((p, idx) => {
-            room.privateRoles[p.uid] = idx === decoyIdx ? 'DECOY' : 'OPERATIVE';
-            p.objectivesDone = 0;
-            p.votedFor = '';
-          });
-          room.status = 'active';
-          room.phase = 'objectives';
-          await saveRoom(room);
-          broadcastRoom(room);
-        } else if (type === 'match:objective') {
-          if (room.phase !== 'objectives') return;
-          const p = room.players.find((pl) => pl.uid === effectiveUid);
-          if (p && p.status !== 'eliminated') p.objectivesDone += 1;
-          const totalDone = room.players
-            .filter((pl) => room.privateRoles[pl.uid] === 'OPERATIVE')
-            .reduce((acc, pl) => acc + pl.objectivesDone, 0);
-          if (totalDone >= Math.max(3, room.players.length * 2)) {
-            room.status = 'finished';
-            room.phase = 'results';
-            room.winner = 'OPERATIVE';
-          }
-          await saveRoom(room);
-          broadcastRoom(room);
-        } else if (type === 'match:report') {
-          if (room.phase !== 'objectives') return;
-          room.status = 'voting';
-          room.phase = 'discussion';
-          room.players.forEach((p) => {
-            p.votedFor = '';
-          });
-          await saveRoom(room);
-          broadcastRoom(room);
-        } else if (type === 'match:vote') {
-          if (room.phase !== 'discussion') return;
-          const p = room.players.find((pl) => pl.uid === effectiveUid);
-          const targetUid = String(msg.targetUid || '');
-          if (p && p.status !== 'eliminated') p.votedFor = targetUid;
-
-          const activePlayers = room.players.filter((pl) => pl.status !== 'eliminated');
-          if (activePlayers.every((pl) => pl.votedFor !== '')) {
-            const tally = new Map<string, number>();
-            activePlayers.forEach((pl) => {
-              tally.set(pl.votedFor, (tally.get(pl.votedFor) ?? 0) + 1);
-            });
-            let topUid = '';
-            let topVotes = 0;
-            for (const [candidate, votes] of tally.entries()) {
-              if (votes > topVotes) {
-                topVotes = votes;
-                topUid = candidate;
-              }
-            }
-            const eliminated = room.players.find((pl) => pl.uid === topUid);
-            if (eliminated) eliminated.status = 'eliminated';
-
-            if (room.privateRoles[topUid] === 'DECOY') {
-              room.status = 'finished';
-              room.phase = 'results';
-              room.winner = 'OPERATIVE';
-            } else {
-              const remainingOperatives = room.players.filter(
-                (pl) => pl.status !== 'eliminated' && room.privateRoles[pl.uid] === 'OPERATIVE'
-              ).length;
-              if (remainingOperatives <= 1) {
-                room.status = 'finished';
-                room.phase = 'results';
-                room.winner = 'DECOY';
-              } else {
-                room.status = 'active';
-                room.phase = 'objectives';
-              }
-            }
-          }
-          await saveRoom(room);
-          broadcastRoom(room);
-        } else if (type === 'room:chat') {
+        if (type === 'room:chat') {
           const now = Date.now();
           if (now - (chatRateLimit.get(effectiveUid) ?? 0) < 1000) {
             ws.send(JSON.stringify({ type: 'error', error: 'Chat rate limit exceeded.' }));
             return;
           }
           chatRateLimit.set(effectiveUid, now);
-          const clean = sanitizeChat(String(msg.text || ''));
-          if (!clean) return;
-          room.chat.push({
-            id: `msg_${now}_${Math.random().toString(36).slice(2, 6)}`,
-            senderId: effectiveUid,
-            senderName: sanitizeUsername(msg.username, 'Operative'),
-            text: clean,
-            createdAt: new Date().toISOString(),
-          });
-          await saveRoom(room);
-          broadcastChat(room);
-        } else if (type === 'room:leave') {
-          room.players = room.players.filter((pl) => pl.uid !== effectiveUid);
-          roomSockets.get(roomId)?.delete(effectiveUid);
-          if (room.players.length === 0) await deleteRoom(roomId);
-          else {
-            await saveRoom(room);
-            broadcastRoom(room);
-          }
         }
+
+        if (tickRoomSurveillance(room)) {
+          await saveRoom(room);
+        }
+
+        const result = await applyRoomAction(room, effectiveUid, {
+          type,
+          ready: typeof msg.ready === 'boolean' ? msg.ready : undefined,
+          targetUid: typeof msg.targetUid === 'string' ? msg.targetUid : undefined,
+          username: msg.username,
+          text: typeof msg.text === 'string' ? msg.text : undefined,
+          sabotageType: typeof msg.sabotageType === 'string' ? msg.sabotageType : undefined,
+        });
+
+        if (result.error) {
+          ws.send(JSON.stringify({ type: 'error', error: result.error }));
+          return;
+        }
+        if (type === 'room:leave') {
+          roomSockets.get(roomId)?.delete(effectiveUid);
+        }
+        if (result.deleted) {
+          roomSockets.delete(roomId);
+          return;
+        }
+        if (result.chatUpdated) broadcastChat(room);
+        if (result.stateUpdated) broadcastRoom(room);
       } catch {
         // Ignore invalid WS packets
       }

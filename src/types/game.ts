@@ -58,6 +58,9 @@ export type ShadowSoftness = 'basic' | 'pcf' | 'soft';
 export type ToneMappingMode = 'aces' | 'agx' | 'neutral' | 'reinhard';
 export type ControlMode = 'auto' | 'desktop' | 'touch';
 export type TouchJoystickSize = 'compact' | 'standard' | 'large';
+export type ArchitecturalDetail = 'standard' | 'high';
+export type SecurityTier = 'HIGH_SEC' | 'BLACK_SITE' | 'LOCKDOWN' | 'APEX';
+export type SabotageType = 'NONE' | 'CAMERA_OVERDRIVE' | 'LASER_LOCKDOWN' | 'SIGNAL_JAM';
 
 export interface Settings {
   musicVolume: number;
@@ -72,6 +75,11 @@ export interface Settings {
   dynamicLighting: boolean;
   translucentGlass: boolean;
   volumetricFog: boolean;
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  chromaticAlert: boolean;
+  ambientParticles: boolean;
+  architecturalDetail: ArchitecturalDetail;
   anisotropicFiltering: 1 | 4 | 8 | 16;
   particleFxDensity: 'low' | 'medium' | 'high';
   toneMappingMode: ToneMappingMode;
@@ -135,6 +143,7 @@ export interface MapInteractable {
   linkedId?: string;
   requiresSwitchId?: string;
   puzzleType?: 'circuit' | 'cipher';
+  nodeCount?: number;
   clueText?: string;
   isSecondary?: boolean;
 }
@@ -171,7 +180,8 @@ export interface Mission {
   code: string;
   title: string;
   sector: string;
-  difficulty: 'EASY' | 'NORMAL' | 'HARD' | 'EXPERT';
+  chapterIndex?: number;
+  difficulty: 'EASY' | 'NORMAL' | 'HARD' | 'EXPERT' | 'MASTER' | 'APEX';
   briefing: string;
   tacticalTip: string;
   timeLimitSec: number | null;
@@ -185,6 +195,8 @@ export interface Mission {
   npcs: NPC[];
   objectives: Omit<Objective, 'currentCount' | 'completed'>[];
   hasSocialDeception?: boolean;
+  isMultiplayerVariant?: boolean;
+  securityTier?: SecurityTier;
 }
 
 export interface GameState {
@@ -252,6 +264,13 @@ export interface RoomPlayer {
   status: 'connected' | 'disconnected' | 'eliminated';
 }
 
+export interface SurveillanceEvent {
+  id: string;
+  message: string;
+  severity: 'info' | 'warn' | 'danger' | 'success';
+  at: string;
+}
+
 export interface Room {
   id: string;
   hostId: string;
@@ -267,6 +286,19 @@ export interface Room {
   players: RoomPlayer[];
   myRole?: RoleType;
   phaseEndsAt?: number;
+  securityTier?: SecurityTier;
+  surveillanceLevel?: number;
+  camerasActive?: number;
+  camerasTotal?: number;
+  tasksRequired?: number;
+  decoysCount?: number;
+  sabotageActive?: SabotageType;
+  sabotageEndsAt?: number;
+  sweepActive?: boolean;
+  sweepEndsAt?: number;
+  jammedUntil?: number;
+  surveillanceEvents?: SurveillanceEvent[];
+  winReason?: string;
 }
 
 export interface Match {
@@ -311,4 +343,5 @@ export interface PuzzleData {
   interactableId: string;
   title: string;
   puzzleType: 'circuit' | 'cipher';
+  nodeCount?: number;
 }

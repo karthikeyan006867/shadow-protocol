@@ -33,8 +33,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
             Trust No Signal. Question Every Move.
           </h1>
           <p className="text-base text-slate-300 leading-relaxed max-w-xl">
-            Infiltrate the Meridian Research Facility across 10 escalating single-player operations or
-            join 4–8 player online rooms. Outsmart security patrols, decrypt terminals, and unmask
+            Infiltrate the Meridian Research Facility across 100 escalating single-player operations or
+            join high-surveillance 4–8 player online rooms. Outsmart security patrols, decrypt terminals, and unmask
             the covert Decoy before lockdown.
           </p>
 
@@ -55,7 +55,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
           </div>
 
           <div className="flex items-center gap-4 text-xs text-slate-400 pt-1">
-            <span>10 Campaign Missions</span>
+            <span>100 Campaign Missions</span>
             <span aria-hidden="true">·</span>
             <span>Offline Ready</span>
             <span aria-hidden="true">·</span>
@@ -86,7 +86,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
       <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-[#0e1422] border border-slate-800/90 rounded-xl p-5 space-y-2.5">
           <Shield className="w-5 h-5 text-cyan-400" />
-          <h2 className="text-base font-semibold text-white">10-Mission Campaign</h2>
+          <h2 className="text-base font-semibold text-white">100-Mission Campaign</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
             Progress from basic infiltration to dynamic laser grids and AI social deception across
             three difficulty settings.

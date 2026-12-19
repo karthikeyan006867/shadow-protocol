@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Trophy } from 'lucide-react';
+import { CAMPAIGN_MISSIONS } from '../../game/maps/campaignMissions';
 import { fetchLeaderboardPage } from '../../services/database/profileService';
 import { AVATAR_ASSETS } from '../../services/storage/localProgress';
 import { LeaderboardEntry, Player } from '../../types/game';
@@ -161,7 +162,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({ player }) 
                       </td>
                       <td className="py-3.5 px-5 font-mono-tabular text-slate-300">Lv.{entry.level}</td>
                       <td className="py-3.5 px-5 font-mono-tabular text-slate-300">
-                        {entry.missionsCompleted}/10
+                        {entry.missionsCompleted}/{CAMPAIGN_MISSIONS.length}
                       </td>
                       <td className="py-3.5 px-5 font-mono-tabular text-right font-semibold text-white">
                         {value}

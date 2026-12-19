@@ -15,6 +15,11 @@ export const GRAPHICS_PRESETS: Record<
     | 'dynamicLighting'
     | 'translucentGlass'
     | 'volumetricFog'
+    | 'bloomEnabled'
+    | 'bloomStrength'
+    | 'chromaticAlert'
+    | 'ambientParticles'
+    | 'architecturalDetail'
     | 'anisotropicFiltering'
     | 'particleFxDensity'
     | 'toneMappingMode'
@@ -32,6 +37,11 @@ export const GRAPHICS_PRESETS: Record<
     dynamicLighting: false,
     translucentGlass: false,
     volumetricFog: false,
+    bloomEnabled: false,
+    bloomStrength: 0.0,
+    chromaticAlert: false,
+    ambientParticles: false,
+    architecturalDetail: 'standard',
     anisotropicFiltering: 1,
     particleFxDensity: 'low',
     toneMappingMode: 'neutral',
@@ -48,6 +58,11 @@ export const GRAPHICS_PRESETS: Record<
     dynamicLighting: true,
     translucentGlass: false,
     volumetricFog: true,
+    bloomEnabled: false,
+    bloomStrength: 0.32,
+    chromaticAlert: true,
+    ambientParticles: true,
+    architecturalDetail: 'standard',
     anisotropicFiltering: 4,
     particleFxDensity: 'medium',
     toneMappingMode: 'aces',
@@ -64,6 +79,11 @@ export const GRAPHICS_PRESETS: Record<
     dynamicLighting: true,
     translucentGlass: true,
     volumetricFog: true,
+    bloomEnabled: true,
+    bloomStrength: 0.42,
+    chromaticAlert: true,
+    ambientParticles: true,
+    architecturalDetail: 'high',
     anisotropicFiltering: 8,
     particleFxDensity: 'high',
     toneMappingMode: 'aces',
@@ -80,6 +100,11 @@ export const GRAPHICS_PRESETS: Record<
     dynamicLighting: true,
     translucentGlass: true,
     volumetricFog: true,
+    bloomEnabled: true,
+    bloomStrength: 0.56,
+    chromaticAlert: true,
+    ambientParticles: true,
+    architecturalDetail: 'high',
     anisotropicFiltering: 16,
     particleFxDensity: 'high',
     toneMappingMode: 'agx',

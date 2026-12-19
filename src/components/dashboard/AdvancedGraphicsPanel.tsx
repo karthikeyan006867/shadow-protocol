@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Monitor, Sliders, Smartphone, Sparkles } from 'lucide-react';
 import { DEFAULT_SETTINGS, GRAPHICS_PRESETS } from '../../services/storage/localProgress';
 import {
+  ArchitecturalDetail,
   GraphicsPreset,
   Settings,
   ShadowQuality,
@@ -188,6 +189,25 @@ export const AdvancedGraphicsPanel: React.FC<AdvancedGraphicsPanelProps> = ({
             className="w-full accent-cyan-400"
           />
         </div>
+
+        <div className="space-y-1.5">
+          <div className="flex justify-between text-xs text-slate-300">
+            <span>Bloom Intensity</span>
+            <span className="font-mono-tabular text-cyan-300">
+              {settings.bloomEnabled ? settings.bloomStrength.toFixed(2) : 'OFF'}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={0.95}
+            step={0.02}
+            disabled={!settings.bloomEnabled}
+            value={settings.bloomStrength}
+            onChange={(e) => updateCustom({ bloomStrength: Number(e.target.value) })}
+            className="w-full accent-cyan-400 disabled:opacity-40"
+          />
+        </div>
       </div>
 
       {/* Discrete Pipeline Controls */}
@@ -327,6 +347,29 @@ export const AdvancedGraphicsPanel: React.FC<AdvancedGraphicsPanelProps> = ({
             ))}
           </div>
         </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs text-slate-300">Architectural Detail</label>
+          <div className="grid grid-cols-2 gap-1">
+            {([
+              { id: 'standard' as ArchitecturalDetail, label: 'Standard' },
+              { id: 'high' as ArchitecturalDetail, label: 'High' },
+            ]).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => updateCustom({ architecturalDetail: item.id })}
+                className={`py-1.5 rounded-md text-[11px] font-medium ${
+                  settings.architecturalDetail === item.id
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-[#080c14] border border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Shader & Lighting Toggles */}
@@ -356,6 +399,21 @@ export const AdvancedGraphicsPanel: React.FC<AdvancedGraphicsPanelProps> = ({
             key: 'antialias' as const,
             label: 'Hardware MSAA',
             desc: 'Smooth edges (applies on launch)',
+          },
+          {
+            key: 'bloomEnabled' as const,
+            label: 'HDR Selective Bloom',
+            desc: 'Glow on lasers, visors & holograms',
+          },
+          {
+            key: 'chromaticAlert' as const,
+            label: 'Chromatic Alert FX',
+            desc: 'Vignette & pulse when detected',
+          },
+          {
+            key: 'ambientParticles' as const,
+            label: 'Ambient Dust Particles',
+            desc: 'Floating atmospheric data motes',
           },
           {
             key: 'showPerfOverlay' as const,

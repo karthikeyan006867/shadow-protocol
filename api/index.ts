@@ -1,6 +1,12 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { extractBearerHeader, getQueryParam, verifyClerkBearer } from '../lib/serverAuth.js';
-import { applyRoomAction, serializeRoomForPlayer } from '../lib/roomActions.js';
+import {
+  applyRoomAction,
+  createInitialSurveillance,
+  normalizeSecurityTier,
+  serializeRoomForPlayer,
+  tickRoomSurveillance,
+} from '../lib/roomActions.js';
 import {
   acceptFriendRequest,
   createFriendRequest,
@@ -415,6 +421,8 @@ export default async function handler(req: ApiReq, res: ApiRes) {
           Math.max(3, Math.round(parseFiniteNumber(body.durationMinutes ?? 6, 6)))
         );
 
+        const securityTier = normalizeSecurityTier(body.securityTier);
+
         const room: ServerRoom = {
           id: makeRoomId(),
           hostId,
@@ -439,6 +447,7 @@ export default async function handler(req: ApiReq, res: ApiRes) {
           ],
           privateRoles: {},
           chat: [],
+          surveillance: createInitialSurveillance(securityTier, maxPlayers),
           expiresAt: Date.now() + 2 * 60 * 60 * 1000,
         };
         await saveRoom(room);
@@ -526,6 +535,9 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         res.status(403).json({ error: 'Not a member of this room.' });
         return;
       }
+      if (tickRoomSurveillance(room)) {
+        await saveRoom(room);
+      }
       res.status(200).json({
         room: serializeRoomForPlayer(room, uid),
         messages: room.chat.slice(-40),
@@ -562,12 +574,16 @@ export default async function handler(req: ApiReq, res: ApiRes) {
         res.status(403).json({ error: 'Not a member of this room.' });
         return;
       }
+      if (tickRoomSurveillance(room)) {
+        await saveRoom(room);
+      }
       const result = await applyRoomAction(room, uid, {
         type,
         ready: typeof body.ready === 'boolean' ? body.ready : undefined,
         targetUid: typeof body.targetUid === 'string' ? body.targetUid : undefined,
         username: body.username,
         text: typeof body.text === 'string' ? body.text : undefined,
+        sabotageType: typeof body.sabotageType === 'string' ? body.sabotageType : undefined,
       });
       if (result.error) {
         res.status(result.statusCode ?? 400).json({ error: result.error });

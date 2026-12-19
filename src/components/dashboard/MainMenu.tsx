@@ -19,7 +19,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onSelectMission,
   onLogoutRequest,
 }) => {
-  const nextIndex = Math.min(CAMPAIGN_MISSIONS.length - 1, player.completedMissions.length);
+  const nextIndex = Math.min(
+    CAMPAIGN_MISSIONS.length - 1,
+    Math.max(player.campaignProgress, player.completedMissions.length)
+  );
   const nextMission = CAMPAIGN_MISSIONS[nextIndex];
   const xpInfo = xpProgressInLevel(player.experience);
   const avatarInfo = AVATAR_ASSETS[player.avatar] ?? AVATAR_ASSETS.ghost;
@@ -65,7 +68,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               onClick={() => go('campaign')}
               className="px-5 py-3 rounded-lg bg-[#131b2c] border border-slate-700 hover:border-cyan-500/40 text-sm font-medium text-slate-200 transition-colors whitespace-nowrap"
             >
-              All 10 Missions
+              All {CAMPAIGN_MISSIONS.length} Missions
             </button>
           </div>
         </div>
@@ -107,7 +110,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-800/80 text-center">
             <div>
               <p className="text-xl font-bold text-white font-mono-tabular">
-                {player.completedMissions.length}/10
+                {player.completedMissions.length}/{CAMPAIGN_MISSIONS.length}
               </p>
               <p className="text-xs text-slate-400">Missions</p>
             </div>
@@ -160,7 +163,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             Single-Player Campaign
           </h3>
           <p className="text-sm text-slate-400">
-            10 stealth & logic infiltration operations playable anytime, online or offline.
+            {CAMPAIGN_MISSIONS.length} stealth & logic infiltration operations across 10 sectors, online or offline.
           </p>
         </button>
 

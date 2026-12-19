@@ -64,6 +64,35 @@ export interface ServerChat {
   createdAt: string;
 }
 
+export type ServerSecurityTier = 'HIGH_SEC' | 'BLACK_SITE' | 'LOCKDOWN' | 'APEX';
+export type ServerSabotageType = 'NONE' | 'CAMERA_OVERDRIVE' | 'LASER_LOCKDOWN' | 'SIGNAL_JAM';
+
+export interface ServerSurveillanceEvent {
+  id: string;
+  message: string;
+  severity: 'info' | 'warn' | 'danger' | 'success';
+  at: string;
+}
+
+export interface ServerSurveillance {
+  securityTier: ServerSecurityTier;
+  surveillanceLevel: number;
+  camerasTotal: number;
+  camerasActive: number;
+  tasksRequired: number;
+  decoysCount: number;
+  sabotageActive: ServerSabotageType;
+  sabotageEndsAt: number;
+  sweepActive: boolean;
+  sweepEndsAt: number;
+  nextSweepAt: number;
+  jammedUntil: number;
+  lastTickAt: number;
+  cooldowns: Record<string, number>;
+  events: ServerSurveillanceEvent[];
+  winReason?: string;
+}
+
 export interface ServerRoom {
   id: string;
   hostId: string;
@@ -78,6 +107,7 @@ export interface ServerRoom {
   players: ServerPlayer[];
   privateRoles: Record<string, 'OPERATIVE' | 'DECOY'>;
   chat: ServerChat[];
+  surveillance?: ServerSurveillance;
   expiresAt: number;
 }
 
@@ -196,8 +226,12 @@ async function ensureSchema() {
           players JSONB NOT NULL DEFAULT '[]'::jsonb,
           private_roles JSONB NOT NULL DEFAULT '{}'::jsonb,
           chat JSONB NOT NULL DEFAULT '[]'::jsonb,
+          surveillance JSONB NOT NULL DEFAULT '{}'::jsonb,
           expires_at BIGINT NOT NULL
         )
+      `;
+      await sql`
+        ALTER TABLE sp_rooms ADD COLUMN IF NOT EXISTS surveillance JSONB NOT NULL DEFAULT '{}'::jsonb
       `;
     })().catch((err) => {
       schemaPromise = null;
@@ -277,6 +311,11 @@ function mapFriendRow(row: Record<string, unknown>): StoredFriend {
 }
 
 function mapRoomRow(row: Record<string, unknown>): ServerRoom {
+  const rawSurv = parseJson<Record<string, unknown>>(row.surveillance, {});
+  const surveillance =
+    rawSurv && typeof rawSurv === 'object' && typeof rawSurv.securityTier === 'string'
+      ? (rawSurv as unknown as ServerSurveillance)
+      : undefined;
   return {
     id: String(row.id),
     hostId: String(row.host_id),
@@ -299,6 +338,7 @@ function mapRoomRow(row: Record<string, unknown>): ServerRoom {
     players: parseJson<ServerPlayer[]>(row.players, []),
     privateRoles: parseJson<Record<string, 'OPERATIVE' | 'DECOY'>>(row.private_roles, {}),
     chat: parseJson<ServerChat[]>(row.chat, []),
+    surveillance,
     expiresAt: Number(row.expires_at ?? Date.now() + 3600_000),
   };
 }
@@ -456,33 +496,43 @@ export async function recordMissionForProfile(
     newAchievements?: unknown;
   }
 ): Promise<StoredProfile | null> {
-  const missionId = typeof input.missionId === 'string' ? input.missionId.slice(0, 40) : '';
+  const rawMissionId = typeof input.missionId === 'string' ? input.missionId.trim().slice(0, 40) : '';
+  const missionMatch = /^mission-(\d{2,3})$/.exec(rawMissionId);
+  const parsedMissionNum = missionMatch ? Number(missionMatch[1]) : 0;
+  const missionId =
+    parsedMissionNum >= 1 && parsedMissionNum <= 100
+      ? `mission-${String(parsedMissionNum).padStart(2, '0')}`
+      : '';
   const success = Boolean(input.success);
   const elapsedSec = Math.max(1, Math.min(7200, Math.round(Number(input.elapsedSec || 30))));
   const stars = Math.max(0, Math.min(3, Math.round(Number(input.stars || 0))));
-  const xpEarned = Math.max(0, Math.min(600, Math.round(Number(input.xpEarned || 0))));
+  const xpEarned = Math.max(0, Math.min(2500, Math.round(Number(input.xpEarned || 0))));
   const incomingAch = Array.isArray(input.newAchievements)
-    ? input.newAchievements.filter((a): a is string => typeof a === 'string').slice(0, 10)
+    ? input.newAchievements.filter((a): a is string => typeof a === 'string').slice(0, 15)
     : [];
 
   const applyOutcome = (profile: StoredProfile): StoredProfile => {
     const nextExp = profile.experience + xpEarned;
     const nextWeekly = profile.weeklyScore + xpEarned;
-    const nextLevel = Math.min(100, Math.floor(nextExp / 250) + 1);
+    const nextLevel = Math.min(250, Math.floor(nextExp / 350) + 1);
     let nextCompleted = [...profile.completedMissions];
     const nextBestTimes = { ...profile.missionBestTimes };
     const nextStars = { ...profile.missionStars };
 
     if (success && missionId) {
       if (!nextCompleted.includes(missionId)) {
-        nextCompleted = [...nextCompleted, missionId].slice(0, 10);
+        nextCompleted = [...nextCompleted, missionId].slice(0, 100);
       }
       const prevBest = nextBestTimes[missionId];
       nextBestTimes[missionId] = prevBest ? Math.min(prevBest, elapsedSec) : elapsedSec;
       nextStars[missionId] = Math.max(nextStars[missionId] ?? 0, stars);
     }
 
-    const nextAchievements = Array.from(new Set([...profile.achievements, ...incomingAch])).slice(0, 30);
+    const nextAchievements = Array.from(new Set([...profile.achievements, ...incomingAch])).slice(0, 50);
+    const nextCampaignProgress = Math.min(
+      100,
+      Math.max(profile.campaignProgress, nextCompleted.length, success ? parsedMissionNum : 0)
+    );
 
     return {
       ...profile,
@@ -493,7 +543,7 @@ export async function recordMissionForProfile(
       wins: profile.wins + (success ? 1 : 0),
       losses: profile.losses + (success ? 0 : 1),
       completedMissions: nextCompleted,
-      campaignProgress: Math.min(10, nextCompleted.length),
+      campaignProgress: nextCampaignProgress,
       missionBestTimes: nextBestTimes,
       missionStars: nextStars,
       totalPlayTime: profile.totalPlayTime + elapsedSec,
@@ -893,7 +943,7 @@ export async function saveRoom(room: ServerRoom): Promise<void> {
   await sql`
     INSERT INTO sp_rooms (
       id, host_id, room_code, visibility, max_players, status, phase,
-      map_id, duration_minutes, winner, players, private_roles, chat, expires_at
+      map_id, duration_minutes, winner, players, private_roles, chat, surveillance, expires_at
     )
     VALUES (
       ${room.id},
@@ -909,15 +959,18 @@ export async function saveRoom(room: ServerRoom): Promise<void> {
       ${JSON.stringify(room.players)}::jsonb,
       ${JSON.stringify(room.privateRoles)}::jsonb,
       ${JSON.stringify(room.chat)}::jsonb,
+      ${JSON.stringify(room.surveillance ?? {})}::jsonb,
       ${room.expiresAt}
     )
     ON CONFLICT (id) DO UPDATE SET
+      host_id = EXCLUDED.host_id,
       status = EXCLUDED.status,
       phase = EXCLUDED.phase,
       winner = EXCLUDED.winner,
       players = EXCLUDED.players,
       private_roles = EXCLUDED.private_roles,
       chat = EXCLUDED.chat,
+      surveillance = EXCLUDED.surveillance,
       expires_at = EXCLUDED.expires_at
   `;
 }
