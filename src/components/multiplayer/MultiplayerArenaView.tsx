@@ -18,7 +18,7 @@ import { createThreeMission, ThreeMissionController } from '../../game/createThr
 import { GADGETS } from '../../game/gadgets/gadgetCatalog';
 import { expandMissionForBigArena } from '../../game/maps/arenaExpander';
 import { SECURITY_TIER_CONFIGS } from '../../game/maps/campaignGenerator';
-import { CameraPreset, MinimapSnapshot } from '../../game/three/ThreeMissionEngine';
+import { CameraPreset } from '../../game/three/ThreeMissionEngine';
 import { MultiplayerTransport } from '../../services/multiplayer/transport';
 import {
   ChatMessage,
@@ -35,7 +35,7 @@ import {
 import { audioEngine } from '../../utils/audio';
 import { PuzzleModal } from '../common/PuzzleModal';
 import { VirtualJoystick } from '../common/VirtualJoystick';
-import { TacticalMinimap } from './TacticalMinimap';
+import { TacticalMinimap, TacticalMinimapHandle } from './TacticalMinimap';
 
 interface MultiplayerArenaViewProps {
   room: Room;
@@ -69,6 +69,8 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<ThreeMissionController | null>(null);
+  const minimapRef = useRef<TacticalMinimapHandle>(null);
+  const vitalsLastCommitRef = useRef(0);
   const roomRef = useRef(room);
   roomRef.current = room;
 
@@ -89,7 +91,10 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
   );
 
   const [gameState, setGameState] = useState<GameState | null>(null);
-  const [minimapSnap, setMinimapSnap] = useState<MinimapSnapshot | null>(null);
+  const [hudVitals, setHudVitals] = useState(() => ({
+    hp: 100,
+    zonePct: Math.round((room.liveState?.zoneRadiusFactor ?? 1) * 100),
+  }));
   const [minimapOpen, setMinimapOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
@@ -148,7 +153,20 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
             .firePulse(roomRef.current.id, player.uid, shot)
             .catch(() => {});
         },
-        onMinimapSample: (snap) => setMinimapSnap(snap),
+        onMinimapSample: (snap) => {
+          minimapRef.current?.drawSnapshot(snap);
+          const now = performance.now();
+          if (now - vitalsLastCommitRef.current >= 400) {
+            const nextHp = Math.round(snap.localHp);
+            const nextZone = Math.round(snap.zoneRadiusFactor * 100);
+            vitalsLastCommitRef.current = now;
+            setHudVitals((prev) =>
+              prev.hp === nextHp && prev.zonePct === nextZone
+                ? prev
+                : { hp: nextHp, zonePct: nextZone }
+            );
+          }
+        },
       },
     });
     ctrl.setCameraPreset('SHOULDER');
@@ -169,7 +187,7 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
       if (!ctrl) return;
       ctrl.syncRemotePlayers(liveWorldRef.current.players, player.uid);
       ctrl.setZoneRadiusFactor(liveWorldRef.current.zoneRadiusFactor);
-    }, 65);
+    }, 80);
     return () => window.clearInterval(id);
   }, [liveWorldRef, player.uid]);
 
@@ -206,8 +224,8 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
   const alivePlayers = room.players.filter((p) => p.status !== 'eliminated').length;
   const activeSabotage =
     room.sabotageActive && room.sabotageActive !== 'NONE' ? room.sabotageActive : null;
-  const zonePct = Math.round((minimapSnap?.zoneRadiusFactor ?? room.liveState?.zoneRadiusFactor ?? 1) * 100);
-  const hp = minimapSnap?.localHp ?? 100;
+  const zonePct = hudVitals.zonePct;
+  const hp = hudVitals.hp;
   const recentEvents = [...(room.surveillanceEvents ?? [])].slice(-4).reverse();
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -313,7 +331,7 @@ export const MultiplayerArenaView: React.FC<MultiplayerArenaViewProps> = ({
           </div>
 
           {minimapOpen && (
-            <TacticalMinimap mission={arenaMission} snapshot={minimapSnap} compact={isTouch} />
+            <TacticalMinimap ref={minimapRef} mission={arenaMission} compact={isTouch} />
           )}
         </div>
       </div>

@@ -29,7 +29,7 @@ const RootBootstrap: React.FC = () => {
     if (buildTimeClerkKey) return;
     let active = true;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1200);
+    const timer = window.setTimeout(() => controller.abort(), 650);
 
     fetch('/api/health', { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))

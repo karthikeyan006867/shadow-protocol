@@ -143,6 +143,11 @@ interface AgentVisual {
   coneGeo?: THREE.BufferGeometry;
   coneMat?: THREE.ShaderMaterial;
   badgeEl: HTMLDivElement;
+  lastVisible?: boolean;
+  lastText?: string;
+  lastColor?: string;
+  lastLeft?: number;
+  lastTop?: number;
 }
 
 interface LaserBarrierVisual {
@@ -177,6 +182,12 @@ interface RemotePlayerVisual {
   username: string;
   state: string;
   suitColor: string;
+  lastVisible?: boolean;
+  lastLeft?: number;
+  lastTop?: number;
+  lastBorder?: string;
+  lastName?: string;
+  lastHpPct?: number;
 }
 
 interface PulseTracerVisual {
@@ -237,7 +248,7 @@ export class ThreeMissionEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private envMap: THREE.Texture;
+  private envMap: THREE.Texture | null = null;
   private mats: FacilityMaterials;
   private raycaster = new THREE.Raycaster();
 
@@ -276,6 +287,7 @@ export class ThreeMissionEngine {
   private agentVisuals: AgentVisual[] = [];
   private cameraUnits: CameraUnitRuntime[] = [];
   private doorRigs = new Map<string, DoorRig>();
+  private doorTileMap = new Map<number, string>();
   private interactableRigs = new Map<string, { def: MapInteractable; rig: InteractableRig }>();
   private laserBarriers: LaserBarrierVisual[] = [];
   private activePings: ActivePingVisual[] = [];
@@ -352,6 +364,11 @@ export class ThreeMissionEngine {
   private perfFrames = 0;
   private perfElapsed = 0;
   private lastRenderTime = performance.now();
+  private frameTick = 0;
+  private promptLastVisible = false;
+  private promptLastText = '';
+  private promptLastLeft = -9999;
+  private promptLastTop = -9999;
 
   // Input & DOM overlay
   private keysDown = new Set<string>();
@@ -398,13 +415,9 @@ export class ThreeMissionEngine {
 
     this.camera = new THREE.PerspectiveCamera(s.fieldOfView, width / height, 0.25, 180);
 
-    // Studio environment reflection for metallic & glass PBR surfaces
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envMap = pmrem.fromScene(roomEnv, 0.04).texture;
-    this.scene.environment = s.environmentReflections ? this.envMap : null;
-    roomEnv.dispose();
-    pmrem.dispose();
+    // Studio environment reflection for metallic & glass PBR surfaces (built lazily when enabled)
+    this.scene.environment =
+      !this.isSoftwareGl && s.environmentReflections ? this.ensureEnvMap() : null;
 
     const rows = this.mission.tileGrid.length;
     const cols = this.mission.tileGrid[0]?.length ?? 22;
@@ -498,6 +511,12 @@ export class ThreeMissionEngine {
 
     this.completedInteractables.clear();
     this.openDoors.clear();
+    this.doorTileMap.clear();
+    for (const item of this.mission.interactables) {
+      if (item.type === 'door') {
+        this.doorTileMap.set(item.y * 1024 + item.x, item.id);
+      }
+    }
     this.objectives = this.mission.objectives.map((o) => ({
       ...o,
       currentCount: 0,
@@ -535,7 +554,22 @@ export class ThreeMissionEngine {
     return THREE.MathUtils.clamp(baseDpr * s.renderScale, 0.5, 2.5);
   }
 
+  private ensureEnvMap(): THREE.Texture {
+    if (!this.envMap) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envMap = pmrem.fromScene(roomEnv, 0.04).texture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
+    return this.envMap;
+  }
+
   private resolveShadowSize(quality: Settings['shadowQuality']): number {
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
+    if (isMobile) return 1024;
     if (quality === 'ultra') return 4096;
     if (quality === 'high') return 2048;
     return 1024;
@@ -626,7 +660,8 @@ export class ThreeMissionEngine {
     this.renderer.shadowMap.needsUpdate = true;
 
     this.hemiLight.intensity = next.ambientLightIntensity;
-    this.scene.environment = next.environmentReflections ? this.envMap : null;
+    this.scene.environment =
+      !this.isSoftwareGl && next.environmentReflections ? this.ensureEnvMap() : null;
     this.scene.fog = next.volumetricFog ? this.fogInstance : null;
     this.rimLight.visible = next.dynamicLighting;
     this.playerLight.visible = next.dynamicLighting;
@@ -964,7 +999,9 @@ export class ThreeMissionEngine {
         this.scene.add(wash);
 
         // Crisp glowing zone border frame
-        const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(zw - 0.2, 0.04, zd - 0.2));
+        const borderBoxTmp = new THREE.BoxGeometry(zw - 0.2, 0.04, zd - 0.2);
+        const borderGeo = new THREE.EdgesGeometry(borderBoxTmp);
+        borderBoxTmp.dispose();
         const borderMat = new THREE.LineBasicMaterial({
           color: col,
           transparent: true,
@@ -1152,12 +1189,13 @@ export class ThreeMissionEngine {
     this.scannerWaveMesh.visible = false;
     this.scene.add(this.scannerWaveMesh);
 
-    const coneRays =
-      this.config.settings.particleFxDensity === 'low'
-        ? 12
-        : this.config.settings.particleFxDensity === 'high'
-        ? 32
-        : 22;
+    const coneRays = this.isSoftwareGl
+      ? 10
+      : this.config.settings.particleFxDensity === 'low'
+      ? 10
+      : this.config.settings.particleFxDensity === 'high'
+      ? 20
+      : 14;
 
     // 4. Security Cameras
     for (const camDef of this.mission.cameras) {
@@ -2007,6 +2045,7 @@ export class ThreeMissionEngine {
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
+    this.frameTick++;
 
     // Camera keyboard orbit (Q / R) remains responsive even when paused
     if (this.keysDown.has('KeyQ')) this.targetYaw += 1.8 * dt;
@@ -2518,8 +2557,10 @@ export class ThreeMissionEngine {
       }
     }
 
-    // 7. Security Cameras + Raycasted GLSL 3D Cones
-    for (const cam of this.cameraUnits) {
+    // 7. Security Cameras + Raycasted GLSL 3D Cones (round-robin after initial frames)
+    const refreshAllCones = this.frameTick < 2;
+    for (let ci = 0; ci < this.cameraUnits.length; ci++) {
+      const cam = this.cameraUnits[ci];
       cam.rig.gimbal.rotation.y = Math.PI / 2 - cam.currentAngleRad;
       const active = cam.disabledTimer <= 0;
       cam.rig.ledMat.color.setHex(active ? 0xf43f5e : 0x64748b);
@@ -2527,19 +2568,22 @@ export class ThreeMissionEngine {
       cam.coneMesh.visible = active;
       if (active) {
         cam.coneMat.uniforms.uTime.value = this.elapsedSec;
-        this.updateVisionConeGeometry(
-          cam.coneGeo,
-          cam.worldX,
-          cam.worldZ,
-          cam.currentAngleRad,
-          cam.def.rangeTiles * TILE_SIZE,
-          THREE.MathUtils.degToRad(44)
-        );
+        if (refreshAllCones || (ci + this.frameTick) % 2 === 0) {
+          this.updateVisionConeGeometry(
+            cam.coneGeo,
+            cam.worldX,
+            cam.worldZ,
+            cam.currentAngleRad,
+            cam.def.rangeTiles * TILE_SIZE,
+            THREE.MathUtils.degToRad(44)
+          );
+        }
       }
     }
 
-    // 8. Guards & Researchers + Raycasted GLSL 3D Cones
-    for (const ag of this.agentVisuals) {
+    // 8. Guards & Researchers + Raycasted GLSL 3D Cones (round-robin after initial frames)
+    for (let ai = 0; ai < this.agentVisuals.length; ai++) {
+      const ag = this.agentVisuals[ai];
       const r = ag.runtime;
       if (ag.guardRig) {
         ag.guardRig.root.position.set(r.x, 0, r.y);
@@ -2572,14 +2616,16 @@ export class ThreeMissionEngine {
             ag.coneMat.uniforms.uColor.value.setHex(stateColor);
             ag.coneMat.uniforms.uOpacity.value = r.state === 'FOLLOW' ? 0.48 : 0.3;
             ag.coneMat.uniforms.uTime.value = this.elapsedSec;
-            this.updateVisionConeGeometry(
-              ag.coneGeo,
-              r.x,
-              r.y,
-              r.angleRad,
-              r.def.visionRange * TILE_SIZE,
-              THREE.MathUtils.degToRad(r.def.visionAngleDeg)
-            );
+            if (refreshAllCones || (ai + this.frameTick) % 2 === 0) {
+              this.updateVisionConeGeometry(
+                ag.coneGeo,
+                r.x,
+                r.y,
+                r.angleRad,
+                r.def.visionRange * TILE_SIZE,
+                THREE.MathUtils.degToRad(r.def.visionAngleDeg)
+              );
+            }
           }
         }
       } else if (ag.researcherRig) {
@@ -2825,42 +2871,91 @@ export class ThreeMissionEngine {
       }
 
       if (!label) {
-        ag.badgeEl.style.display = 'none';
+        if (ag.lastVisible !== false) {
+          ag.badgeEl.style.display = 'none';
+          ag.lastVisible = false;
+        }
         continue;
       }
 
       const pt = projectToScreen(ag.runtime.x, 1.95, ag.runtime.y);
       if (!pt) {
-        ag.badgeEl.style.display = 'none';
+        if (ag.lastVisible !== false) {
+          ag.badgeEl.style.display = 'none';
+          ag.lastVisible = false;
+        }
         continue;
       }
-      ag.badgeEl.style.display = 'block';
-      ag.badgeEl.textContent = label;
-      ag.badgeEl.style.color = color;
-      ag.badgeEl.style.left = `${pt.x.toFixed(1)}px`;
-      ag.badgeEl.style.top = `${pt.y.toFixed(1)}px`;
+      const lx = Math.round(pt.x);
+      const ly = Math.round(pt.y);
+      if (ag.lastVisible !== true) {
+        ag.badgeEl.style.display = 'block';
+        ag.lastVisible = true;
+      }
+      if (ag.lastText !== label) {
+        ag.badgeEl.textContent = label;
+        ag.lastText = label;
+      }
+      if (ag.lastColor !== color) {
+        ag.badgeEl.style.color = color;
+        ag.lastColor = color;
+      }
+      if (ag.lastLeft !== lx) {
+        ag.badgeEl.style.left = `${lx}px`;
+        ag.lastLeft = lx;
+      }
+      if (ag.lastTop !== ly) {
+        ag.badgeEl.style.top = `${ly}px`;
+        ag.lastTop = ly;
+      }
     }
 
     // Real remote player nameplates + HP bars (zero privateRole leak!)
     for (const rp of this.remotePlayers.values()) {
       if (rp.eliminated) {
-        rp.badgeEl.style.display = 'none';
+        if (rp.lastVisible !== false) {
+          rp.badgeEl.style.display = 'none';
+          rp.lastVisible = false;
+        }
         continue;
       }
       const pt = projectToScreen(rp.rig.root.position.x, 2.08, rp.rig.root.position.z);
       if (!pt) {
-        rp.badgeEl.style.display = 'none';
+        if (rp.lastVisible !== false) {
+          rp.badgeEl.style.display = 'none';
+          rp.lastVisible = false;
+        }
         continue;
       }
-      rp.badgeEl.style.display = 'block';
-      rp.badgeEl.style.left = `${pt.x.toFixed(1)}px`;
-      rp.badgeEl.style.top = `${pt.y.toFixed(1)}px`;
-      rp.badgeEl.style.borderColor = rp.suitColor;
-      rp.nameEl.textContent = rp.username;
-      rp.nameEl.style.color = rp.suitColor;
+      const lx = Math.round(pt.x);
+      const ly = Math.round(pt.y);
       const pct = Math.max(0, Math.min(100, Math.round(rp.hp)));
-      rp.hpFillEl.style.width = `${pct}%`;
-      rp.hpFillEl.style.background = pct <= 30 ? '#f43f5e' : pct <= 65 ? '#f59e0b' : '#34d399';
+      if (rp.lastVisible !== true) {
+        rp.badgeEl.style.display = 'block';
+        rp.lastVisible = true;
+      }
+      if (rp.lastLeft !== lx) {
+        rp.badgeEl.style.left = `${lx}px`;
+        rp.lastLeft = lx;
+      }
+      if (rp.lastTop !== ly) {
+        rp.badgeEl.style.top = `${ly}px`;
+        rp.lastTop = ly;
+      }
+      if (rp.lastBorder !== rp.suitColor) {
+        rp.badgeEl.style.borderColor = rp.suitColor;
+        rp.nameEl.style.color = rp.suitColor;
+        rp.lastBorder = rp.suitColor;
+      }
+      if (rp.lastName !== rp.username) {
+        rp.nameEl.textContent = rp.username;
+        rp.lastName = rp.username;
+      }
+      if (rp.lastHpPct !== pct) {
+        rp.hpFillEl.style.width = `${pct}%`;
+        rp.hpFillEl.style.background = pct <= 30 ? '#f43f5e' : pct <= 65 ? '#f59e0b' : '#34d399';
+        rp.lastHpPct = pct;
+      }
     }
 
     // Contextual [E] Interaction prompt above player
@@ -2875,14 +2970,31 @@ export class ThreeMissionEngine {
       const text = nearest ? `[E] ${nearest.label}` : `[E] Talk: ${nearbyNpc!.runtime.def.name}`;
       const pt = projectToScreen(this.playerPos.x, 2.05, this.playerPos.y);
       if (pt) {
-        this.promptBadgeEl.style.display = 'block';
-        this.promptBadgeEl.textContent = text;
-        this.promptBadgeEl.style.left = `${pt.x.toFixed(1)}px`;
-        this.promptBadgeEl.style.top = `${pt.y.toFixed(1)}px`;
+        const lx = Math.round(pt.x);
+        const ly = Math.round(pt.y);
+        if (!this.promptLastVisible) {
+          this.promptBadgeEl.style.display = 'block';
+          this.promptLastVisible = true;
+        }
+        if (this.promptLastText !== text) {
+          this.promptBadgeEl.textContent = text;
+          this.promptLastText = text;
+        }
+        if (this.promptLastLeft !== lx) {
+          this.promptBadgeEl.style.left = `${lx}px`;
+          this.promptLastLeft = lx;
+        }
+        if (this.promptLastTop !== ly) {
+          this.promptBadgeEl.style.top = `${ly}px`;
+          this.promptLastTop = ly;
+        }
         return;
       }
     }
-    this.promptBadgeEl.style.display = 'none';
+    if (this.promptLastVisible) {
+      this.promptBadgeEl.style.display = 'none';
+      this.promptLastVisible = false;
+    }
   }
 
   private blocksVisionTile(tx: number, ty: number): boolean {
@@ -2891,10 +3003,8 @@ export class ThreeMissionEngine {
     const ch = row[tx];
     if (ch === '#' || ch === '=') return true;
     if (ch === 'D') {
-      const doorObj = this.mission.interactables.find(
-        (i) => i.type === 'door' && i.x === tx && i.y === ty
-      );
-      return !doorObj || !this.openDoors.has(doorObj.id);
+      const doorId = this.doorTileMap.get(ty * 1024 + tx);
+      return !doorId || !this.openDoors.has(doorId);
     }
     return false;
   }
@@ -2956,10 +3066,8 @@ export class ThreeMissionEngine {
       const ch = row[tx];
       if (ch === '#' || ch === '=') return false;
       if (ch === 'D') {
-        const doorObj = this.mission.interactables.find(
-          (i) => i.type === 'door' && i.x === tx && i.y === ty
-        );
-        if (doorObj && !this.openDoors.has(doorObj.id)) return false;
+        const doorId = this.doorTileMap.get(ty * 1024 + tx);
+        if (doorId && !this.openDoors.has(doorId)) return false;
       }
       if (!ignoreLasers && ch === 'L' && this.areLasersActive()) return false;
     }
@@ -3094,7 +3202,7 @@ export class ThreeMissionEngine {
     this.composer?.dispose();
     this.renderTarget?.dispose();
     this.mats.dispose();
-    this.envMap.dispose();
+    this.envMap?.dispose();
     this.renderer.dispose();
 
     this.renderer.domElement.remove();

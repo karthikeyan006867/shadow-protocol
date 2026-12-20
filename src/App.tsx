@@ -1,22 +1,45 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, useClerk, useUser } from '@clerk/react';
 import { AppShell } from './components/common/AppShell';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { LoadingScreen } from './components/auth/LoadingScreen';
 import { WelcomeScreen } from './components/auth/WelcomeScreen';
-import { CampaignSelectScreen } from './components/dashboard/CampaignSelectScreen';
-import { GameViewport } from './components/dashboard/GameViewport';
 import { MainMenu } from './components/dashboard/MainMenu';
 import { MissionBriefingScreen } from './components/dashboard/MissionBriefingScreen';
-import { ResultsScreen } from './components/dashboard/ResultsScreen';
-import { SettingsScreen } from './components/dashboard/SettingsScreen';
-import { LeaderboardScreen } from './components/leaderboard/LeaderboardScreen';
-import { FriendsScreen } from './components/multiplayer/FriendsScreen';
-import { MultiplayerLobbyScreen } from './components/multiplayer/MultiplayerLobbyScreen';
-import { ProfileScreen } from './components/profile/ProfileScreen';
 import { expandMissionForBigArena } from './game/maps/arenaExpander';
 import { CAMPAIGN_MISSIONS } from './game/maps/campaignMissions';
+
+const CampaignSelectScreen = lazy(() =>
+  import('./components/dashboard/CampaignSelectScreen').then((m) => ({
+    default: m.CampaignSelectScreen,
+  }))
+);
+const GameViewport = lazy(() =>
+  import('./components/dashboard/GameViewport').then((m) => ({ default: m.GameViewport }))
+);
+const ResultsScreen = lazy(() =>
+  import('./components/dashboard/ResultsScreen').then((m) => ({ default: m.ResultsScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./components/dashboard/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const LeaderboardScreen = lazy(() =>
+  import('./components/leaderboard/LeaderboardScreen').then((m) => ({
+    default: m.LeaderboardScreen,
+  }))
+);
+const FriendsScreen = lazy(() =>
+  import('./components/multiplayer/FriendsScreen').then((m) => ({ default: m.FriendsScreen }))
+);
+const MultiplayerLobbyScreen = lazy(() =>
+  import('./components/multiplayer/MultiplayerLobbyScreen').then((m) => ({
+    default: m.MultiplayerLobbyScreen,
+  }))
+);
+const ProfileScreen = lazy(() =>
+  import('./components/profile/ProfileScreen').then((m) => ({ default: m.ProfileScreen }))
+);
 import { registerClerkTokenGetter } from './services/authentication/clerkSession';
 import {
   loadOrCreateClerkProfile,
@@ -196,14 +219,16 @@ const AppContent: React.FC<AppContentProps> = ({
   // Fullscreen Three.js 3D Game Viewport (Screen 8 & 9)
   if (screen === 'game' && player) {
     return (
-      <GameViewport
-        mission={expandedCampaignMission}
-        difficulty={difficulty}
-        player={player}
-        onUpdateSettings={handleUpdateSettings}
-        onCompleteMission={handleCompleteMission}
-        onAbortMission={() => setScreen('campaign')}
-      />
+      <Suspense fallback={<LoadingScreen />}>
+        <GameViewport
+          mission={expandedCampaignMission}
+          difficulty={difficulty}
+          player={player}
+          onUpdateSettings={handleUpdateSettings}
+          onCompleteMission={handleCompleteMission}
+          onAbortMission={() => setScreen('campaign')}
+        />
+      </Suspense>
     );
   }
 
@@ -251,6 +276,7 @@ const AppContent: React.FC<AppContentProps> = ({
         />
       )}
 
+      <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center text-xs font-mono-tabular text-cyan-300">Loading sector...</div>}>
       {screen === 'campaign' && player && (
         <CampaignSelectScreen
           player={player}
@@ -318,6 +344,7 @@ const AppContent: React.FC<AppContentProps> = ({
       {screen === 'settings' && player && (
         <SettingsScreen settings={player.settings} onUpdate={handleUpdateSettings} />
       )}
+      </Suspense>
 
       <ConfirmDialog
         open={logoutConfirmOpen}

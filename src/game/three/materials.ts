@@ -9,6 +9,17 @@ export const SUIT_COLOR_HEX: Record<CosmeticSuitId, number> = {
   amber: 0xf59e0b,
 };
 
+// Module-level canvas cache so repeat mission launches skip CPU pixel & Sobel work
+// while still constructing fresh disposable THREE.CanvasTexture instances per context.
+const _canvasCache = new Map<string, HTMLCanvasElement>();
+function getCachedCanvas(key: string, build: () => HTMLCanvasElement): HTMLCanvasElement {
+  const hit = _canvasCache.get(key);
+  if (hit) return hit;
+  const created = build();
+  _canvasCache.set(key, created);
+  return created;
+}
+
 export interface FacilityMaterials {
   floorMat: THREE.MeshStandardMaterial;
   outerDeckMat: THREE.MeshStandardMaterial;
@@ -85,10 +96,12 @@ function createNormalCanvasFromHeight(heightCanvas: HTMLCanvasElement, strength 
 
 function createFloorAlbedoCanvas(theme: SectorTheme): HTMLCanvasElement {
   const S = 512;
+  const OUT = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = OUT;
+  canvas.height = OUT;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(OUT / S, OUT / S);
 
   ctx.fillStyle = theme.floorBaseA;
   ctx.fillRect(0, 0, S, S);
@@ -170,10 +183,12 @@ function createFloorAlbedoCanvas(theme: SectorTheme): HTMLCanvasElement {
 
 function createFloorHeightCanvas(): HTMLCanvasElement {
   const S = 512;
+  const OUT = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = OUT;
+  canvas.height = OUT;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(OUT / S, OUT / S);
 
   ctx.fillStyle = '#c8c8c8';
   ctx.fillRect(0, 0, S, S);
@@ -227,10 +242,12 @@ function createFloorHeightCanvas(): HTMLCanvasElement {
 
 function createFloorRoughnessCanvas(): HTMLCanvasElement {
   const S = 512;
+  const OUT = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = OUT;
+  canvas.height = OUT;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(OUT / S, OUT / S);
 
   ctx.fillStyle = '#b8b8b8';
   ctx.fillRect(0, 0, S, S);
@@ -259,10 +276,12 @@ function createFloorRoughnessCanvas(): HTMLCanvasElement {
 
 function createWallPanelCanvas(theme: SectorTheme): HTMLCanvasElement {
   const S = 512;
+  const OUT = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = OUT;
+  canvas.height = OUT;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(OUT / S, OUT / S);
 
   const grad = ctx.createLinearGradient(0, 0, 0, S);
   grad.addColorStop(0, theme.wallTop);
@@ -307,10 +326,12 @@ function createWallPanelCanvas(theme: SectorTheme): HTMLCanvasElement {
 
 function createWallHeightCanvas(): HTMLCanvasElement {
   const S = 512;
+  const OUT = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = OUT;
+  canvas.height = OUT;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(OUT / S, OUT / S);
 
   ctx.fillStyle = '#a0a0a0';
   ctx.fillRect(0, 0, S, S);
@@ -372,14 +393,16 @@ function createServerRackCanvas(accentHex: string): {
   const W = 256;
   const H = 512;
   const albedo = document.createElement('canvas');
-  albedo.width = W;
-  albedo.height = H;
+  albedo.width = 128;
+  albedo.height = 256;
   const actx = albedo.getContext('2d')!;
+  actx.scale(0.5, 0.5);
 
   const emissive = document.createElement('canvas');
-  emissive.width = W;
-  emissive.height = H;
+  emissive.width = 128;
+  emissive.height = 256;
   const ectx = emissive.getContext('2d')!;
+  ectx.scale(0.5, 0.5);
 
   actx.fillStyle = '#0b101b';
   actx.fillRect(0, 0, W, H);
@@ -447,47 +470,46 @@ export function createFacilityMaterials(
     return tex;
   };
 
-  const floorAlbedo = trackTex(
-    new THREE.CanvasTexture(createFloorAlbedoCanvas(theme)),
-    true,
-    cols / 2,
-    rows / 2
+  const themeKey = `${theme.chapterIndex}:${theme.floorBaseA}:${theme.wallTop}:${theme.accentHexStr}`;
+  const floorAlbedoCanvas = getCachedCanvas(`floorAlbedo:${themeKey}`, () =>
+    createFloorAlbedoCanvas(theme)
   );
-  const floorRough = trackTex(
-    new THREE.CanvasTexture(createFloorRoughnessCanvas()),
-    false,
-    cols / 2,
-    rows / 2
+  const floorRoughCanvas = getCachedCanvas('floorRough', () => createFloorRoughnessCanvas());
+  const floorNormalCanvas = getCachedCanvas('floorNormal', () =>
+    createNormalCanvasFromHeight(createFloorHeightCanvas(), 2.8)
   );
-  const floorHeight = createFloorHeightCanvas();
-  const floorNormal = trackTex(
-    new THREE.CanvasTexture(createNormalCanvasFromHeight(floorHeight, 2.8)),
-    false,
-    cols / 2,
-    rows / 2
+  const wallPanelCanvas = getCachedCanvas(`wallPanel:${themeKey}`, () =>
+    createWallPanelCanvas(theme)
   );
+  const wallNormalCanvas = getCachedCanvas('wallNormal', () =>
+    createNormalCanvasFromHeight(createWallHeightCanvas(), 2.4)
+  );
+  const hazardCanvas = getCachedCanvas('hazard:#f59e0b', () => createHazardStripeCanvas('#f59e0b'));
 
-  const wallTex = trackTex(new THREE.CanvasTexture(createWallPanelCanvas(theme)), true, 1, 1);
-  const wallHeight = createWallHeightCanvas();
-  const wallNormal = trackTex(
-    new THREE.CanvasTexture(createNormalCanvasFromHeight(wallHeight, 2.4)),
-    false,
-    1,
-    1
-  );
+  let rackAlbedoCanvas = _canvasCache.get(`rackAlbedo:${theme.accentHexStr}`);
+  let rackEmissiveCanvas = _canvasCache.get(`rackEmissive:${theme.accentHexStr}`);
+  if (!rackAlbedoCanvas || !rackEmissiveCanvas) {
+    const rackCanvases = createServerRackCanvas(theme.accentHexStr);
+    rackAlbedoCanvas = rackCanvases.albedo;
+    rackEmissiveCanvas = rackCanvases.emissive;
+    _canvasCache.set(`rackAlbedo:${theme.accentHexStr}`, rackAlbedoCanvas);
+    _canvasCache.set(`rackEmissive:${theme.accentHexStr}`, rackEmissiveCanvas);
+  }
+  const shadowCanvas = getCachedCanvas('contactShadow', () => createContactShadowCanvas());
 
-  const hazardTex = trackTex(
-    new THREE.CanvasTexture(createHazardStripeCanvas('#f59e0b')),
-    true,
-    1,
-    1
-  );
+  const floorAlbedo = trackTex(new THREE.CanvasTexture(floorAlbedoCanvas), true, cols / 2, rows / 2);
+  const floorRough = trackTex(new THREE.CanvasTexture(floorRoughCanvas), false, cols / 2, rows / 2);
+  const floorNormal = trackTex(new THREE.CanvasTexture(floorNormalCanvas), false, cols / 2, rows / 2);
 
-  const rackCanvases = createServerRackCanvas(theme.accentHexStr);
-  const rackAlbedo = trackTex(new THREE.CanvasTexture(rackCanvases.albedo), true, 1, 1);
-  const rackEmissive = trackTex(new THREE.CanvasTexture(rackCanvases.emissive), true, 1, 1);
+  const wallTex = trackTex(new THREE.CanvasTexture(wallPanelCanvas), true, 1, 1);
+  const wallNormal = trackTex(new THREE.CanvasTexture(wallNormalCanvas), false, 1, 1);
 
-  const shadowTex = new THREE.CanvasTexture(createContactShadowCanvas());
+  const hazardTex = trackTex(new THREE.CanvasTexture(hazardCanvas), true, 1, 1);
+
+  const rackAlbedo = trackTex(new THREE.CanvasTexture(rackAlbedoCanvas), true, 1, 1);
+  const rackEmissive = trackTex(new THREE.CanvasTexture(rackEmissiveCanvas), true, 1, 1);
+
+  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
   shadowTex.colorSpace = THREE.SRGBColorSpace;
   shadowTex.needsUpdate = true;
   textures.push(shadowTex);
