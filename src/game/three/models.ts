@@ -203,10 +203,17 @@ export function createOperativeModel(mats: FacilityMaterials): OperativeRig {
   };
 }
 
-export function createGuardModel(mats: FacilityMaterials): GuardRig {
+export function createGuardModel(
+  mats: FacilityMaterials,
+  botType: 'PATROL' | 'HUNTER' | 'SWEEPER' | 'SCOUT' = 'PATROL'
+): GuardRig {
   const root = new THREE.Group();
 
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 1.38), mats.contactShadowMat);
+  const shadowScale = botType === 'SWEEPER' ? 1.7 : botType === 'SCOUT' ? 1.05 : 1.38;
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(shadowScale, shadowScale),
+    mats.contactShadowMat
+  );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.015;
   root.add(shadow);
@@ -214,7 +221,152 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   const chassis = new THREE.Group();
   root.add(chassis);
 
-  // Hover base skirt + glowing repulsor thruster ring
+  const accentHex =
+    botType === 'HUNTER'
+      ? 0xef4444
+      : botType === 'SWEEPER'
+      ? 0xa855f7
+      : botType === 'SCOUT'
+      ? 0x10b981
+      : 0xf43f5e;
+
+  const thrusterMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(botType === 'HUNTER' ? 0xf97316 : botType === 'SWEEPER' ? 0xc084fc : botType === 'SCOUT' ? 0x34d399 : 0x38bdf8).multiplyScalar(1.4),
+    transparent: true,
+    opacity: 0.78,
+    toneMapped: false,
+  });
+
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.85,
+    roughness: 0.1,
+    metalness: 0.88,
+  });
+
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.7,
+    roughness: 0.18,
+    metalness: 0.5,
+  });
+
+  if (botType === 'SCOUT') {
+    // Sleek emerald hovering recon orb with dual gyro rings
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 1), mats.chromeMetalMat);
+    orb.position.y = 1.08;
+    orb.castShadow = true;
+    chassis.add(orb);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), visorMat);
+    eye.position.set(0, 1.08, 0.28);
+    chassis.add(eye);
+
+    const gyro1 = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.028, 8, 24), thrusterMat);
+    gyro1.rotation.x = Math.PI / 2;
+    gyro1.position.y = 1.08;
+    chassis.add(gyro1);
+
+    const gyro2 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.02, 8, 20), mats.guardDarkMat);
+    gyro2.rotation.z = Math.PI / 3;
+    gyro2.position.y = 1.08;
+    chassis.add(gyro2);
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), beaconMat);
+    beacon.position.set(0, 1.52, 0);
+    chassis.add(beacon);
+
+    return { root, chassis, beaconMat, visorMat, thrusterMat };
+  }
+
+  if (botType === 'HUNTER') {
+    // Aggressive crimson tri-blade interceptor leaning forward
+    const thrusterRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.036, 8, 20), thrusterMat);
+    thrusterRing.rotation.x = Math.PI / 2;
+    thrusterRing.position.y = 0.16;
+    chassis.add(thrusterRing);
+
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.05, 6), mats.guardDarkMat);
+    core.rotation.x = Math.PI;
+    core.position.y = 0.78;
+    core.castShadow = true;
+    chassis.add(core);
+
+    const bladeGeo = new THREE.BoxGeometry(0.08, 0.22, 0.92);
+    const leftBlade = new THREE.Mesh(bladeGeo, mats.guardHullMat);
+    leftBlade.position.set(-0.46, 0.85, -0.06);
+    leftBlade.rotation.y = 0.26;
+    leftBlade.rotation.z = -0.35;
+    leftBlade.castShadow = true;
+    const rightBlade = new THREE.Mesh(bladeGeo, mats.guardHullMat);
+    rightBlade.position.set(0.46, 0.85, -0.06);
+    rightBlade.rotation.y = -0.26;
+    rightBlade.rotation.z = 0.35;
+    rightBlade.castShadow = true;
+    chassis.add(leftBlade, rightBlade);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.56), mats.guardDarkMat);
+    head.position.set(0, 1.24, 0.12);
+    head.castShadow = true;
+    chassis.add(head);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.075, 0.1), visorMat);
+    visor.position.set(0, 1.23, 0.38);
+    chassis.add(visor);
+
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.32, 0.4), beaconMat);
+    crest.position.set(0, 1.44, -0.08);
+    crest.rotation.x = -0.38;
+    chassis.add(crest);
+
+    return { root, chassis, beaconMat, visorMat, thrusterMat };
+  }
+
+  if (botType === 'SWEEPER') {
+    // Bulky violet heavy sentry mech with wide armor chassis & radial emitter ring
+    const baseSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.62, 0.3, 12), mats.guardDarkMat);
+    baseSkirt.position.y = 0.24;
+    baseSkirt.castShadow = true;
+    chassis.add(baseSkirt);
+
+    const thrusterRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.045, 8, 28), thrusterMat);
+    thrusterRing.rotation.x = Math.PI / 2;
+    thrusterRing.position.y = 0.14;
+    chassis.add(thrusterRing);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.66, 0.68), mats.guardHullMat);
+    torso.position.y = 0.78;
+    torso.castShadow = true;
+    chassis.add(torso);
+
+    const cannonGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.56, 10);
+    const leftCannon = new THREE.Mesh(cannonGeo, mats.guardDarkMat);
+    leftCannon.rotation.x = Math.PI / 2;
+    leftCannon.position.set(-0.62, 0.94, 0.18);
+    const rightCannon = new THREE.Mesh(cannonGeo, mats.guardDarkMat);
+    rightCannon.rotation.x = Math.PI / 2;
+    rightCannon.position.set(0.62, 0.94, 0.18);
+    chassis.add(leftCannon, rightCannon);
+
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.28, 10), mats.guardDarkMat);
+    dome.position.set(0, 1.28, 0.02);
+    chassis.add(dome);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.1), visorMat);
+    visor.position.set(0, 1.28, 0.32);
+    chassis.add(visor);
+
+    const beacon = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.048, 8, 20), beaconMat);
+    beacon.rotation.x = Math.PI / 2;
+    beacon.position.set(0, 1.5, 0);
+    chassis.add(beacon);
+
+    return { root, chassis, beaconMat, visorMat, thrusterMat };
+  }
+
+  // Standard PATROL Sentry Drone
   const baseSkirt = new THREE.Mesh(
     new THREE.CylinderGeometry(0.34, 0.45, 0.24, 12),
     mats.guardDarkMat
@@ -223,18 +375,11 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   baseSkirt.castShadow = true;
   chassis.add(baseSkirt);
 
-  const thrusterMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x38bdf8).multiplyScalar(1.4),
-    transparent: true,
-    opacity: 0.72,
-    toneMapped: false,
-  });
   const thrusterRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.032, 8, 24), thrusterMat);
   thrusterRing.rotation.x = Math.PI / 2;
   thrusterRing.position.y = 0.1;
   chassis.add(thrusterRing);
 
-  // Armored core pillar
   const spine = new THREE.Mesh(
     new THREE.CylinderGeometry(0.22, 0.29, 0.54, 10),
     mats.guardHullMat
@@ -243,7 +388,6 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   spine.castShadow = true;
   chassis.add(spine);
 
-  // Angled flank armor plates
   const flankGeo = new THREE.BoxGeometry(0.1, 0.36, 0.34);
   const leftFlank = new THREE.Mesh(flankGeo, mats.guardDarkMat);
   leftFlank.position.set(-0.3, 0.6, 0.02);
@@ -253,13 +397,11 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   rightFlank.rotation.z = -0.22;
   chassis.add(leftFlank, rightFlank);
 
-  // Broad shoulder housing
   const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.3, 0.44), mats.guardHullMat);
   shoulders.position.y = 0.98;
   shoulders.castShadow = true;
   chassis.add(shoulders);
 
-  // Twin side stabilizer pods
   const podGeo = new THREE.CylinderGeometry(0.085, 0.1, 0.38, 10);
   const leftPod = new THREE.Mesh(podGeo, mats.chromeMetalMat);
   leftPod.position.set(-0.46, 0.89, 0.06);
@@ -269,7 +411,6 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   rightPod.position.set(0.46, 0.89, 0.06);
   chassis.add(rightPod);
 
-  // Optical turret head unit + visor trim
   const headPod = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.25, 0.36), mats.guardDarkMat);
   headPod.position.set(0, 1.26, 0.04);
   headPod.castShadow = true;
@@ -279,29 +420,14 @@ export function createGuardModel(mats: FacilityMaterials): GuardRig {
   brow.position.set(0, 1.36, 0.16);
   chassis.add(brow);
 
-  const visorMat = new THREE.MeshStandardMaterial({
-    color: 0xf43f5e,
-    emissive: 0xf43f5e,
-    emissiveIntensity: 1.75,
-    roughness: 0.1,
-    metalness: 0.88,
-  });
   const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.085, 0.08), visorMat);
   visor.position.set(0, 1.25, 0.21);
   chassis.add(visor);
 
-  // Dorsal alert antenna + status beacon
   const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.34, 6), mats.chromeMetalMat);
   antenna.position.set(-0.13, 1.5, -0.05);
   chassis.add(antenna);
 
-  const beaconMat = new THREE.MeshStandardMaterial({
-    color: 0xf43f5e,
-    emissive: 0xf43f5e,
-    emissiveIntensity: 1.65,
-    roughness: 0.18,
-    metalness: 0.5,
-  });
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), beaconMat);
   beacon.position.set(-0.13, 1.69, -0.05);
   chassis.add(beacon);

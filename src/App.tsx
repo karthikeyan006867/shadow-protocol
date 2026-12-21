@@ -1,13 +1,13 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useAuth, useClerk, useUser } from '@clerk/react';
 import { AppShell } from './components/common/AppShell';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { LoadingScreen } from './components/auth/LoadingScreen';
 import { WelcomeScreen } from './components/auth/WelcomeScreen';
 import { MainMenu } from './components/dashboard/MainMenu';
 import { MissionBriefingScreen } from './components/dashboard/MissionBriefingScreen';
-import { expandMissionForBigArena } from './game/maps/arenaExpander';
 import { CAMPAIGN_MISSIONS } from './game/maps/campaignMissions';
 
 const CampaignSelectScreen = lazy(() =>
@@ -27,14 +27,6 @@ const SettingsScreen = lazy(() =>
 const LeaderboardScreen = lazy(() =>
   import('./components/leaderboard/LeaderboardScreen').then((m) => ({
     default: m.LeaderboardScreen,
-  }))
-);
-const FriendsScreen = lazy(() =>
-  import('./components/multiplayer/FriendsScreen').then((m) => ({ default: m.FriendsScreen }))
-);
-const MultiplayerLobbyScreen = lazy(() =>
-  import('./components/multiplayer/MultiplayerLobbyScreen').then((m) => ({
-    default: m.MultiplayerLobbyScreen,
   }))
 );
 const ProfileScreen = lazy(() =>
@@ -90,12 +82,7 @@ const AppContent: React.FC<AppContentProps> = ({
 }) => {
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [selectedMission, setSelectedMission] = useState<Mission>(CAMPAIGN_MISSIONS[0]);
-  const expandedCampaignMission = useMemo(
-    () => expandMissionForBigArena(selectedMission, { mode: 'campaign' }),
-    [selectedMission]
-  );
   const [missionResult, setMissionResult] = useState<MissionResult | null>(null);
-  const [inviteRoomCode, setInviteRoomCode] = useState<string | undefined>(undefined);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   // Sync audio & reduced motion with current settings
@@ -216,19 +203,22 @@ const AppContent: React.FC<AppContentProps> = ({
     return <LoadingScreen />;
   }
 
-  // Fullscreen Three.js 3D Game Viewport (Screen 8 & 9)
+  // Fullscreen Three.js 3D Single-Player Game Viewport
   if (screen === 'game' && player) {
     return (
-      <Suspense fallback={<LoadingScreen />}>
-        <GameViewport
-          mission={expandedCampaignMission}
-          difficulty={difficulty}
-          player={player}
-          onUpdateSettings={handleUpdateSettings}
-          onCompleteMission={handleCompleteMission}
-          onAbortMission={() => setScreen('campaign')}
-        />
-      </Suspense>
+      <>
+        <Suspense fallback={<LoadingScreen />}>
+          <GameViewport
+            mission={selectedMission}
+            difficulty={difficulty}
+            player={player}
+            onUpdateSettings={handleUpdateSettings}
+            onCompleteMission={handleCompleteMission}
+            onAbortMission={() => setScreen('campaign')}
+          />
+        </Suspense>
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -241,7 +231,6 @@ const AppContent: React.FC<AppContentProps> = ({
           setScreen('auth');
           return;
         }
-        setInviteRoomCode(undefined);
         setScreen(next);
       }}
       onLogoutRequest={() => setLogoutConfirmOpen(true)}
@@ -276,75 +265,64 @@ const AppContent: React.FC<AppContentProps> = ({
         />
       )}
 
-      <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center text-xs font-mono-tabular text-cyan-300">Loading sector...</div>}>
-      {screen === 'campaign' && player && (
-        <CampaignSelectScreen
-          player={player}
-          difficulty={difficulty}
-          onChangeDifficulty={setDifficulty}
-          onSelectMission={handleSelectMission}
-          onBack={() => setScreen('menu')}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div className="min-h-[60vh] flex items-center justify-center text-xs font-mono-tabular text-cyan-300">
+            Loading sector...
+          </div>
+        }
+      >
+        {screen === 'campaign' && player && (
+          <CampaignSelectScreen
+            player={player}
+            difficulty={difficulty}
+            onChangeDifficulty={setDifficulty}
+            onSelectMission={handleSelectMission}
+            onBack={() => setScreen('menu')}
+          />
+        )}
 
-      {screen === 'briefing' && player && (
-        <MissionBriefingScreen
-          mission={selectedMission}
-          difficulty={difficulty}
-          onChangeDifficulty={setDifficulty}
-          onDeploy={() => setScreen('game')}
-          onBack={() => setScreen('campaign')}
-        />
-      )}
+        {screen === 'briefing' && player && (
+          <MissionBriefingScreen
+            mission={selectedMission}
+            difficulty={difficulty}
+            onChangeDifficulty={setDifficulty}
+            onDeploy={() => setScreen('game')}
+            onBack={() => setScreen('campaign')}
+          />
+        )}
 
-      {screen === 'results' && missionResult && (
-        <ResultsScreen
-          result={missionResult}
-          onReplay={() => setScreen('game')}
-          onNextMission={(nextId) => {
-            const next = CAMPAIGN_MISSIONS.find((m) => m.id === nextId);
-            if (next) {
-              setSelectedMission(next);
-              setScreen('briefing');
-            }
-          }}
-          onReturnCampaign={() => setScreen('campaign')}
-        />
-      )}
+        {screen === 'results' && missionResult && (
+          <ResultsScreen
+            result={missionResult}
+            onReplay={() => setScreen('game')}
+            onNextMission={(nextId) => {
+              const next = CAMPAIGN_MISSIONS.find((m) => m.id === nextId);
+              if (next) {
+                setSelectedMission(next);
+                setScreen('briefing');
+              }
+            }}
+            onReturnCampaign={() => setScreen('campaign')}
+          />
+        )}
 
-      {screen === 'profile' && player && (
-        <ProfileScreen
-          player={player}
-          onSaveProfile={handleSaveProfile}
-          onOpenLogin={() => setScreen('auth')}
-        />
-      )}
+        {screen === 'profile' && player && (
+          <ProfileScreen
+            player={player}
+            onSaveProfile={handleSaveProfile}
+            onOpenLogin={() => setScreen('auth')}
+          />
+        )}
 
-      {screen === 'multiplayer' && player && (
-        <MultiplayerLobbyScreen
-          player={player}
-          initialInviteCode={inviteRoomCode}
-          onUpdateSettings={handleUpdateSettings}
-        />
-      )}
+        {screen === 'leaderboard' && player && <LeaderboardScreen player={player} />}
 
-      {screen === 'friends' && player && (
-        <FriendsScreen
-          player={player}
-          onOpenLogin={() => setScreen('auth')}
-          onJoinRoomCode={(code) => {
-            setInviteRoomCode(code);
-            setScreen('multiplayer');
-          }}
-        />
-      )}
-
-      {screen === 'leaderboard' && player && <LeaderboardScreen player={player} />}
-
-      {screen === 'settings' && player && (
-        <SettingsScreen settings={player.settings} onUpdate={handleUpdateSettings} />
-      )}
+        {screen === 'settings' && player && (
+          <SettingsScreen settings={player.settings} onUpdate={handleUpdateSettings} />
+        )}
       </Suspense>
+
+      <OfflineIndicator />
 
       <ConfirmDialog
         open={logoutConfirmOpen}

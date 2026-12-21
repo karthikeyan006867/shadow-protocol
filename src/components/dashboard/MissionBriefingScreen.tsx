@@ -93,10 +93,31 @@ export const MissionBriefingScreen: React.FC<MissionBriefingScreenProps> = ({
               <ShieldAlert className="w-4 h-4 text-blue-400" />
               Tactical Intel & Gadgets
             </h2>
-            <div className="p-4 rounded-lg bg-[#080c14] border border-slate-800 space-y-2 text-xs text-slate-300">
-              <p className="text-cyan-300 font-medium">Field Advisory</p>
+            <div className="p-4 rounded-lg bg-[#080c14] border border-slate-800 space-y-2.5 text-xs text-slate-300">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-cyan-300 font-medium">
+                  {mission.roomArchetype ?? 'Unique Sector'} · {mission.roomWidth ?? mission.tileGrid[0]?.length}×{mission.roomHeight ?? mission.tileGrid.length}
+                </p>
+                {mission.isLargeRoom && (
+                  <span className="font-mono-tabular text-amber-300 font-semibold">LARGE ROOM</span>
+                )}
+              </div>
               <p className="leading-relaxed">{mission.tacticalTip}</p>
-              <div className="pt-2 flex flex-wrap gap-4 text-slate-400 font-mono-tabular">
+              <div className="pt-1 flex flex-wrap gap-3 font-mono-tabular text-[11px]">
+                <span className="text-red-400">
+                  Hunters: {mission.npcs.filter((n) => n.botType === 'HUNTER').length}
+                </span>
+                <span className="text-purple-400">
+                  Sweepers: {mission.npcs.filter((n) => n.botType === 'SWEEPER').length}
+                </span>
+                <span className="text-emerald-400">
+                  Scouts: {mission.npcs.filter((n) => n.botType === 'SCOUT').length}
+                </span>
+                <span className="text-amber-400">
+                  Patrols: {mission.npcs.filter((n) => !n.botType || n.botType === 'PATROL').length}
+                </span>
+              </div>
+              <div className="pt-1.5 border-t border-slate-800/80 flex flex-wrap gap-4 text-slate-400 font-mono-tabular">
                 <span className="inline-flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5" />
                   {mission.timeLimitSec ? `${mission.timeLimitSec}s limit` : 'No timer'}
@@ -121,7 +142,7 @@ export const MissionBriefingScreen: React.FC<MissionBriefingScreenProps> = ({
 
         <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <span className="text-xs text-slate-400">
-            Controls: WASD / Arrows to move · Shift to sprint · E / Space to interact · 1–5 for gadgets
+            WASD Move · Space Dash · F Radial EMP · E Interact · X Crouch · 1–5 Gadgets
           </span>
           <button
             onClick={() => {
@@ -129,7 +150,7 @@ export const MissionBriefingScreen: React.FC<MissionBriefingScreenProps> = ({
               audioEngine.playClick();
               onDeploy();
             }}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-sm font-semibold text-[#080c14] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Play className="w-4 h-4" />
             Deploy Mission

@@ -2,6 +2,7 @@ import React from 'react';
 import { Maximize2, Minimize2, Monitor, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { ControlMode, Settings, TouchJoystickSize } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 import { AdvancedGraphicsPanel } from './AdvancedGraphicsPanel';
 
 interface SettingsScreenProps {
@@ -111,6 +112,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings, onUpda
               )}
               {settings.fullscreen ? 'Exit' : 'Enter'}
             </button>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-slate-800/70 gap-3">
+            <div>
+              <p className="text-sm font-medium text-slate-200">Install Web App</p>
+              <p className="text-xs text-slate-400">Play full-screen offline on phone or desktop</p>
+            </div>
+            <PWAInstallButton variant="panel" />
           </div>
 
           <label className="flex items-center justify-between cursor-pointer pt-1">
@@ -258,10 +267,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings, onUpda
                 </p>
                 <div className="grid grid-cols-2 gap-y-1.5 text-slate-300 font-mono-tabular">
                   <span>Move / Sprint</span><span className="text-right text-slate-400">WASD + Shift</span>
+                  <span>Dash / Radial EMP</span><span className="text-right text-slate-400">Space / F</span>
                   <span>Orbit / Zoom</span><span className="text-right text-slate-400">RMB or Q·R / Wheel</span>
-                  <span>3D Camera View</span><span className="text-right text-slate-400">Key C</span>
-                  <span>Interact / Talk</span><span className="text-right text-slate-400">E / Space</span>
-                  <span>Gadgets & HUD</span><span className="text-right text-slate-400">1–5 · H Dock · Esc</span>
+                  <span>Camera / Crouch</span><span className="text-right text-slate-400">C / X</span>
+                  <span>Interact / Gadgets</span><span className="text-right text-slate-400">E · 1–5 · Esc</span>
                 </div>
               </div>
 

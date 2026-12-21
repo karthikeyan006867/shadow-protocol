@@ -8,14 +8,14 @@ import {
   ListChecks,
   Pause,
   Play,
+  Radar,
   RotateCcw,
   RotateCw,
-  ScanSearch,
   ShieldAlert,
   Sliders,
   Volume2,
   VolumeX,
-  X,
+  Wind,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -36,6 +36,7 @@ import { audioEngine } from '../../utils/audio';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { PuzzleModal } from '../common/PuzzleModal';
 import { VirtualJoystick } from '../common/VirtualJoystick';
+import { TacticalMinimap, TacticalMinimapHandle } from '../multiplayer/TacticalMinimap';
 import { AdvancedGraphicsPanel } from './AdvancedGraphicsPanel';
 
 interface GameViewportProps {
@@ -62,6 +63,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<ThreeMissionController | null>(null);
+  const minimapRef = useRef<TacticalMinimapHandle | null>(null);
 
   const [gameState, setGameState] = useState<GameState>({
     missionId: mission.id,
@@ -72,6 +74,10 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     remainingSec: mission.timeLimitSec,
     alertLevel: 0,
     timesDetected: 0,
+    stamina: 100,
+    dashCooldown: 0,
+    empCooldown: 0,
+    empMaxCooldown: 8,
     objectives: mission.objectives.map((o) => ({ ...o, currentCount: 0, completed: false })),
     gadgetCooldowns: {
       HOLO_DECOY: 0,
@@ -89,12 +95,12 @@ export const GameViewport: React.FC<GameViewportProps> = ({
   const [paused, setPaused] = useState(false);
   const [pauseTab, setPauseTab] = useState<'main' | 'graphics'>('main');
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [objectivesCollapsed, setObjectivesCollapsed] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 || window.innerHeight < 540 : false
   );
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('TACTICAL');
   const [activePuzzle, setActivePuzzle] = useState<PuzzleData | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
   const [abortConfirmOpen, setAbortConfirmOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: string } | null>(null);
   const [restartKey, setRestartKey] = useState(0);
@@ -146,6 +152,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
         onToast: showToast,
         onCameraPresetChange: (preset) => setCameraPreset(preset),
         onPerfSample: (fps, drawCalls) => setPerfStats({ fps, drawCalls }),
+        onMinimapSample: (snap) => minimapRef.current?.drawSnapshot(snap),
         onMissionEnd: (won, finalState) => {
           window.setTimeout(() => onCompleteMissionRef.current(won, finalState), 600);
         },
@@ -168,18 +175,13 @@ export const GameViewport: React.FC<GameViewportProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'h' && !activePuzzle && !reportOpen) {
+      if (e.key.toLowerCase() === 'h' && !activePuzzle) {
         setDockCollapsed((prev) => !prev);
         return;
       }
       if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
         if (activePuzzle) {
           setActivePuzzle(null);
-          controllerRef.current?.setPaused(false);
-          return;
-        }
-        if (reportOpen) {
-          setReportOpen(false);
           controllerRef.current?.setPaused(false);
           return;
         }
@@ -193,7 +195,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePuzzle, reportOpen]);
+  }, [activePuzzle]);
 
   const togglePause = () => {
     audioEngine.playClick();
@@ -208,7 +210,6 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     setPaused(false);
     setPauseTab('main');
     setActivePuzzle(null);
-    setReportOpen(false);
     setRestartKey((k) => k + 1);
   };
 
@@ -218,7 +219,6 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     controllerRef.current?.setSprinting(next);
   };
 
-  const researchers = mission.npcs.filter((n) => n.kind === 'RESEARCHER');
   const alertStateText =
     gameState.alertLevel >= 65 ? 'ALERT' : gameState.alertLevel >= 20 ? 'CAUTION' : 'CLEAR';
   const primaryDone = gameState.objectives.filter((o) => o.primary && o.completed).length;
@@ -364,6 +364,28 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           </aside>
         )}
 
+        {/* Top-Right Live Tactical Minimap Radar */}
+        {!dockCollapsed && (
+          <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-1.5">
+            {minimapOpen && (
+              <TacticalMinimap
+                ref={minimapRef}
+                mission={mission}
+                showZone={false}
+                compact={showTouchControls}
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => setMinimapOpen((v) => !v)}
+              className="px-2 py-1 rounded-lg bg-[#0a0f1a]/92 border border-slate-800 text-[10px] font-mono-tabular text-cyan-300 hover:text-white inline-flex items-center gap-1"
+            >
+              <Radar className="w-3 h-3" />
+              {minimapOpen ? 'Hide Radar' : 'Radar'}
+            </button>
+          </div>
+        )}
+
         {/* Toast Notification */}
         {toast && (
           <div className="pointer-events-none absolute top-14 sm:top-3 left-1/2 -translate-x-1/2 max-w-[90vw] sm:max-w-md px-3.5 py-2 rounded-xl bg-[#0e1422]/95 border border-cyan-500/50 shadow-xl text-xs sm:text-sm text-slate-100 text-center z-20">
@@ -371,8 +393,8 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           </div>
         )}
 
-        {/* Mobile / Touch Controls */}
-        {showTouchControls && !paused && !activePuzzle && !reportOpen && (
+        {/* Zero-Lag Mobile / Touch Controls (fires immediately onPointerDown) */}
+        {showTouchControls && !paused && !activePuzzle && (
           <div
             className={`absolute ${
               dockCollapsed ? 'bottom-12' : 'bottom-20 sm:bottom-24'
@@ -387,26 +409,71 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               />
             </div>
 
-            <div className="pointer-events-auto flex items-end gap-2.5">
+            <div className="pointer-events-auto flex items-end gap-2 touch-manipulation">
               <button
                 type="button"
-                onClick={toggleTouchSprint}
-                className={`w-12 h-12 rounded-full border text-[11px] font-semibold flex flex-col items-center justify-center shadow-lg transition-colors ${
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  toggleTouchSprint();
+                }}
+                className={`w-11 h-11 rounded-full border text-[10px] font-semibold flex flex-col items-center justify-center shadow-lg ${
                   touchSprinting
                     ? 'bg-amber-500/90 border-amber-200 text-slate-950'
-                    : 'bg-[#0a0f1a]/90 border-slate-600 text-slate-200'
+                    : 'bg-[#0a0f1a]/92 border-slate-600 text-slate-200'
                 }`}
               >
-                <Zap className="w-4 h-4" />
-                <span className="text-[9px] leading-none mt-0.5">Run</span>
+                <Zap className="w-3.5 h-3.5" />
+                <span className="text-[8px] leading-none mt-0.5">Run</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => controllerRef.current?.triggerInteract()}
-                className="w-16 h-16 rounded-full bg-blue-600/95 active:bg-blue-500 border-2 border-cyan-300 text-xs font-semibold text-white shadow-xl"
+                disabled={gameState.empCooldown > 0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  controllerRef.current?.triggerFirePulse();
+                }}
+                className={`w-12 h-12 rounded-full border text-[10px] font-semibold flex flex-col items-center justify-center shadow-lg ${
+                  gameState.empCooldown > 0
+                    ? 'bg-slate-900/90 border-slate-700 text-slate-500'
+                    : 'bg-cyan-600/92 active:bg-cyan-400 border-cyan-200 text-white'
+                }`}
               >
-                Interact
+                <Radar className="w-4 h-4" />
+                <span className="text-[9px] leading-none mt-0.5 font-mono-tabular">
+                  {gameState.empCooldown > 0 ? `${Math.ceil(gameState.empCooldown)}s` : 'EMP'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  controllerRef.current?.triggerDash();
+                }}
+                className={`w-13 h-13 rounded-full border text-[10px] font-semibold flex flex-col items-center justify-center shadow-lg ${
+                  gameState.stamina < 40
+                    ? 'bg-slate-900/90 border-slate-700 text-slate-500'
+                    : 'bg-indigo-600/92 active:bg-indigo-400 border-indigo-200 text-white'
+                }`}
+              >
+                <Wind className="w-4 h-4" />
+                <span className="text-[9px] leading-none mt-0.5">Dash</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  controllerRef.current?.triggerInteract();
+                }}
+                className="w-16 h-16 rounded-full bg-blue-600/95 active:bg-blue-400 border-2 border-cyan-300 text-xs font-semibold text-white shadow-xl"
+              >
+                Use
               </button>
             </div>
           </div>
@@ -515,19 +582,52 @@ export const GameViewport: React.FC<GameViewportProps> = ({
               );
             })}
 
-            {mission.hasSocialDeception && (
+            {/* Single-player Dash Stamina + EMP Disruptor */}
+            <div className="flex items-center gap-1.5 pl-1 border-l border-slate-800 shrink-0">
               <button
-                onClick={() => {
-                  audioEngine.playClick();
-                  controllerRef.current?.setPaused(true);
-                  setReportOpen(true);
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  controllerRef.current?.triggerDash();
                 }}
-                className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-violet-600/25 border border-violet-400/60 hover:bg-violet-600/40 text-[11px] sm:text-xs font-semibold text-violet-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap flex items-center gap-1.5 ${
+                  gameState.stamina < 40
+                    ? 'bg-slate-900/90 border-slate-800 text-slate-500'
+                    : 'bg-indigo-600/25 border-indigo-400/60 hover:bg-indigo-600/40 text-indigo-200'
+                }`}
               >
-                <ScanSearch className="w-3.5 h-3.5" />
-                Report Decoy
+                <Wind className="w-3.5 h-3.5" />
+                <span>Dash</span>
+                <span className="w-8 h-1.5 rounded-full bg-slate-800 overflow-hidden inline-block">
+                  <span
+                    className="block h-full bg-cyan-400"
+                    style={{ width: `${Math.min(100, gameState.stamina)}%` }}
+                  />
+                </span>
               </button>
-            )}
+
+              <button
+                type="button"
+                disabled={gameState.empCooldown > 0}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  controllerRef.current?.triggerFirePulse();
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium whitespace-nowrap flex items-center gap-1.5 ${
+                  gameState.empCooldown > 0
+                    ? 'bg-slate-900/90 border-slate-800 text-slate-500 cursor-not-allowed'
+                    : 'bg-cyan-600/25 border-cyan-400/60 hover:bg-cyan-600/40 text-cyan-200'
+                }`}
+              >
+                <Radar className="w-3.5 h-3.5" />
+                <span>[F] EMP</span>
+                {gameState.empCooldown > 0 && (
+                  <span className="font-mono-tabular text-amber-400">
+                    {Math.ceil(gameState.empCooldown)}s
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -546,74 +646,6 @@ export const GameViewport: React.FC<GameViewportProps> = ({
           controllerRef.current?.setPaused(false);
         }}
       />
-
-      {/* Social Deception Accusation / Clues Modal */}
-      {reportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="max-w-lg w-full max-h-[88dvh] overflow-y-auto bg-[#0e1422] border border-violet-500/40 rounded-xl p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ScanSearch className="w-5 h-5 text-violet-400" />
-                <h2 className="text-lg font-semibold text-white">Tactical Deception Report</h2>
-              </div>
-              <button
-                onClick={() => {
-                  setReportOpen(false);
-                  controllerRef.current?.setPaused(false);
-                }}
-                className="p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-slate-400">Collected Intelligence & Scans</p>
-              {gameState.discoveredClues.length === 0 ? (
-                <p className="text-xs text-slate-500 p-3 rounded-lg bg-[#080c14] border border-slate-800">
-                  No field clues logged yet. Press [E] / Interact near personnel or [2] Signal Scanner to gather evidence.
-                </p>
-              ) : (
-                <ul className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {gameState.discoveredClues.map((c, idx) => (
-                    <li
-                      key={idx}
-                      className="text-xs text-slate-200 p-2.5 rounded-lg bg-[#080c14] border border-slate-800"
-                    >
-                      {c}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-slate-400">Accuse Suspected Decoy</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {researchers.map((npc) => {
-                  const scanned = gameState.scannedNpcIds.includes(npc.id);
-                  return (
-                    <button
-                      key={npc.id}
-                      onClick={() => {
-                        setReportOpen(false);
-                        controllerRef.current?.setPaused(false);
-                        controllerRef.current?.accuseDecoy(npc.id);
-                      }}
-                      className="p-3 rounded-lg bg-[#131b2c] border border-slate-700 hover:border-rose-400 text-left transition-colors"
-                    >
-                      <p className="text-sm font-medium text-white">{npc.name}</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        {scanned ? 'Scanned · Evidence Logged' : 'Not yet scanned'}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pause Menu & In-Game Advanced Graphics Overlay */}
       {paused && (

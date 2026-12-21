@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Play, Radio, Settings, Shield, Trophy, User, Users } from 'lucide-react';
+import { Play, Settings, Shield, Trophy, User } from 'lucide-react';
 import { CAMPAIGN_MISSIONS } from '../../game/maps/campaignMissions';
 import { xpProgressInLevel } from '../../services/database/profileService';
 import { AVATAR_ASSETS } from '../../services/storage/localProgress';
@@ -153,30 +153,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       </section>
 
       {/* Primary Modules Grid */}
-      <section className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+      <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <button
           onClick={() => go('campaign')}
           className="text-left bg-[#0e1422] border border-slate-800 hover:border-cyan-500/50 rounded-xl p-5 space-y-2 transition-colors group"
         >
           <Shield className="w-5 h-5 text-cyan-400" />
           <h3 className="text-base font-semibold text-white group-hover:text-cyan-300">
-            Single-Player Campaign
+            100 Unique Rooms
           </h3>
           <p className="text-sm text-slate-400">
-            {CAMPAIGN_MISSIONS.length} stealth & logic infiltration operations across 10 sectors, online or offline.
-          </p>
-        </button>
-
-        <button
-          onClick={() => go('multiplayer')}
-          className="text-left bg-[#0e1422] border border-slate-800 hover:border-blue-500/50 rounded-xl p-5 space-y-2 transition-colors group"
-        >
-          <Radio className="w-5 h-5 text-blue-400" />
-          <h3 className="text-base font-semibold text-white group-hover:text-blue-300">
-            Online Multiplayer
-          </h3>
-          <p className="text-sm text-slate-400">
-            Host or join 4–8 player rooms with private Operative/Decoy roles and voting.
+            Every mission features its own handcrafted layout, live radar, and Hunter, Sweeper & Scout bots.
           </p>
         </button>
 
@@ -186,36 +173,23 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           <Trophy className="w-5 h-5 text-violet-400" />
           <h3 className="text-base font-semibold text-white group-hover:text-violet-300">
-            Global Leaderboards
+            Global Rankings
           </h3>
           <p className="text-sm text-slate-400">
-            Compare weekly, campaign, and global operative scores across the network.
-          </p>
-        </button>
-
-        <button
-          onClick={() => go('friends')}
-          className="text-left bg-[#0e1422] border border-slate-800 hover:border-cyan-500/50 rounded-xl p-5 space-y-2 transition-colors group"
-        >
-          <Users className="w-5 h-5 text-emerald-400" />
-          <h3 className="text-base font-semibold text-white group-hover:text-emerald-300">
-            Friends & Invitations
-          </h3>
-          <p className="text-sm text-slate-400">
-            Connect with allied operatives and send private room codes directly.
+            Compare your campaign clears, ghost runs, and best times across the network.
           </p>
         </button>
 
         <button
           onClick={() => go('profile')}
-          className="text-left bg-[#0e1422] border border-slate-800 hover:border-cyan-500/50 rounded-xl p-5 space-y-2 transition-colors group"
+          className="text-left bg-[#0e1422] border border-slate-800 hover:border-amber-500/50 rounded-xl p-5 space-y-2 transition-colors group"
         >
           <User className="w-5 h-5 text-amber-400" />
           <h3 className="text-base font-semibold text-white group-hover:text-amber-300">
             Operative Dossier
           </h3>
           <p className="text-sm text-slate-400">
-            Customize portraits, suit accents, review match history, and track achievements.
+            Customize portraits, suit accents, review progress, and track achievements.
           </p>
         </button>
 
@@ -225,10 +199,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           <Settings className="w-5 h-5 text-slate-300" />
           <h3 className="text-base font-semibold text-white group-hover:text-slate-200">
-            Audio & Controls
+            Graphics & App
           </h3>
           <p className="text-sm text-slate-400">
-            Configure music/SFX volumes, graphics quality, click-to-move, and mobile layout.
+            Tune 3D graphics, responsive touch/keyboard controls, audio, and install the web app.
           </p>
         </button>
       </section>

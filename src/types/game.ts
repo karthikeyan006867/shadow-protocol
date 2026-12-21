@@ -162,10 +162,13 @@ export interface SecurityCameraDef {
   rangeTiles: number;
 }
 
+export type BotArchetype = 'PATROL' | 'HUNTER' | 'SWEEPER' | 'SCOUT';
+
 export interface NPC {
   id: string;
   name: string;
   kind: 'GUARD' | 'RESEARCHER';
+  botType?: BotArchetype;
   isDecoy: boolean;
   x: number;
   y: number;
@@ -173,6 +176,9 @@ export interface NPC {
   visionRange: number;
   visionAngleDeg: number;
   speed: number;
+  pulseRadius?: number;
+  pulseInterval?: number;
+  alertRadius?: number;
   clueStatement: string;
   suspiciousBehavior?: string;
   state: AIState;
@@ -211,6 +217,10 @@ export interface Mission {
   isMultiplayerVariant?: boolean;
   securityTier?: SecurityTier;
   isExpandedArena?: boolean;
+  isLargeRoom?: boolean;
+  roomArchetype?: string;
+  roomWidth?: number;
+  roomHeight?: number;
   zones?: ZoneRect[];
   sharedTasksCount?: number;
   extraBotsCount?: number;
@@ -225,6 +235,10 @@ export interface GameState {
   remainingSec: number | null;
   alertLevel: number;
   timesDetected: number;
+  stamina: number;
+  dashCooldown: number;
+  empCooldown: number;
+  empMaxCooldown: number;
   objectives: Objective[];
   gadgetCooldowns: Record<GadgetId, number>;
   activeGadgets: Partial<Record<GadgetId, number>>;

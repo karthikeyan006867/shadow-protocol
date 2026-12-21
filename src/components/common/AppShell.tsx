@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { Player, ScreenId } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AppShellProps {
   activeScreen: ScreenId;
@@ -14,9 +15,7 @@ interface AppShellProps {
 const NAV_ITEMS: Array<{ id: ScreenId; label: string }> = [
   { id: 'menu', label: 'Command' },
   { id: 'campaign', label: 'Campaign' },
-  { id: 'multiplayer', label: 'Multiplayer' },
   { id: 'leaderboard', label: 'Rankings' },
-  { id: 'friends', label: 'Network' },
 ];
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -78,7 +77,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
 
           {/* Zone 3: Primary Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="compact" />
             {player ? (
               <>
                 <button

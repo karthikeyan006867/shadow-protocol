@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#0f1d33" />
+      <stop offset="100%" stop-color="#080c14" />
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="55%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#6366f1" />
+    </linearGradient>
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="10" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="url(#accent)" stroke-width="4" stroke-opacity="0.35" />
+  <g stroke="#22d3ee" stroke-opacity="0.14" stroke-width="2">
+    <line x1="128" y1="64" x2="128" y2="448" />
+    <line x1="256" y1="64" x2="256" y2="448" />
+    <line x1="384" y1="64" x2="384" y2="448" />
+    <line x1="64" y1="128" x2="448" y2="128" />
+    <line x1="64" y1="256" x2="448" y2="256" />
+    <line x1="64" y1="384" x2="448" y2="384" />
+  </g>
+  <polygon points="256,88 408,176 408,336 256,424 104,336 104,176" fill="none" stroke="url(#accent)" stroke-width="18" stroke-linejoin="round" filter="url(#glow)" />
+  <polygon points="256,144 358,203 358,309 256,368 154,309 154,203" fill="#0b1526" fill-opacity="0.88" stroke="#22d3ee" stroke-opacity="0.5" stroke-width="6" stroke-linejoin="round" />
+  <path d="M188 256 L256 188 L324 256 L256 324 Z" fill="none" stroke="url(#accent)" stroke-width="14" stroke-linejoin="round" />
+  <circle cx="256" cy="256" r="24" fill="#22d3ee" filter="url(#glow)" />
+  <circle cx="256" cy="256" r="9" fill="#080c14" />
+  <path d="M140 120 L92 120 L92 168" fill="none" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" stroke-opacity="0.7" />
+  <path d="M372 392 L420 392 L420 344" fill="none" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" stroke-opacity="0.7" />
+</svg>

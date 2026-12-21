@@ -147,8 +147,8 @@ export function evaluateAchievements(
     if (result.missionId === 'mission-01') grant('ach-first-contact');
     if (result.timesDetected === 0) grant('ach-ghost-run');
     if (difficulty === 'HARD') grant('ach-hard-mode');
-    if (missionObj?.hasSocialDeception) {
-      grant('ach-decoy-hunter');
+    if (missionObj?.isLargeRoom) {
+      grant('ach-large-op');
     }
     if (missionObj?.interactables.some((i) => i.type === 'puzzle_terminal')) {
       grant('ach-puzzle-master');

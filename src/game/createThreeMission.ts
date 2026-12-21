@@ -12,6 +12,7 @@ export interface ThreeMissionController {
   setSprinting: (sprinting: boolean) => void;
   setCrouching: (crouching: boolean) => void;
   triggerInteract: () => void;
+  triggerDash: () => void;
   triggerFirePulse: () => void;
   triggerGadget: (id: GadgetId) => void;
   completePuzzle: (interactableId: string) => void;
@@ -41,6 +42,7 @@ export function createThreeMission(
     setSprinting: (sprinting: boolean) => engine.setSprinting(sprinting),
     setCrouching: (crouching: boolean) => engine.setCrouching(crouching),
     triggerInteract: () => engine.triggerInteract(),
+    triggerDash: () => engine.triggerDash(),
     triggerFirePulse: () => engine.triggerFirePulse(),
     triggerGadget: (id: GadgetId) => engine.triggerGadget(id),
     completePuzzle: (interactableId: string) => engine.completePuzzle(interactableId),

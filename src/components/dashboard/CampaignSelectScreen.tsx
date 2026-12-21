@@ -6,7 +6,7 @@ import {
   Eye,
   Lock,
   Play,
-  ScanSearch,
+  Maximize2,
   Search,
   Star,
 } from 'lucide-react';
@@ -52,7 +52,7 @@ export const CampaignSelectScreen: React.FC<CampaignSelectScreenProps> = ({
   );
   const [selectedChapter, setSelectedChapter] = useState<number>(defaultChapter);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unlocked' | 'cleared' | 'deception'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unlocked' | 'cleared' | 'large'>('all');
 
   const totalStars = useMemo(
     () => Object.values(player.missionStars).reduce((acc, s) => acc + (Number(s) || 0), 0),
@@ -92,7 +92,7 @@ export const CampaignSelectScreen: React.FC<CampaignSelectScreenProps> = ({
       const unlocked = m.index <= highestUnlockedIndex || cleared;
       if (statusFilter === 'unlocked' && (!unlocked || cleared)) return false;
       if (statusFilter === 'cleared' && !cleared) return false;
-      if (statusFilter === 'deception' && !m.hasSocialDeception) return false;
+      if (statusFilter === 'large' && !m.isLargeRoom) return false;
       return true;
     });
   }, [searchQuery, statusFilter, selectedChapter, completedSet, highestUnlockedIndex]);
@@ -215,7 +215,7 @@ export const CampaignSelectScreen: React.FC<CampaignSelectScreenProps> = ({
             { id: 'all', label: 'Sector View' },
             { id: 'unlocked', label: 'Available' },
             { id: 'cleared', label: 'Cleared' },
-            { id: 'deception', label: 'Decoy Ops' },
+            { id: 'large', label: 'Large Rooms' },
           ] as const).map((f) => (
             <button
               key={f.id}
@@ -290,8 +290,15 @@ export const CampaignSelectScreen: React.FC<CampaignSelectScreenProps> = ({
                   <p className="text-[11px] text-slate-400 truncate">{m.sector}</p>
                   <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">{m.briefing}</p>
 
-                  {/* Compact Threat Telemetry */}
-                  <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-mono-tabular text-slate-400">
+                  {/* Compact Room & Threat Telemetry */}
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1 text-[11px] font-mono-tabular text-slate-400">
+                    <span>{m.roomWidth ?? m.tileGrid[0]?.length}×{m.roomHeight ?? m.tileGrid.length}</span>
+                    {m.isLargeRoom && (
+                      <span className="inline-flex items-center gap-1 text-cyan-300 font-semibold">
+                        <Maximize2 className="w-3 h-3" />
+                        LARGE
+                      </span>
+                    )}
                     <span>{taskCount} tasks</span>
                     <span className="inline-flex items-center gap-1">
                       <Eye className="w-3 h-3 text-rose-400" />
@@ -301,12 +308,6 @@ export const CampaignSelectScreen: React.FC<CampaignSelectScreenProps> = ({
                       <Camera className="w-3 h-3 text-amber-400" />
                       {camCount}
                     </span>
-                    {m.hasSocialDeception && (
-                      <span className="inline-flex items-center gap-1 text-violet-300">
-                        <ScanSearch className="w-3 h-3" />
-                        Decoy
-                      </span>
-                    )}
                     {m.dynamicCycleSec && (
                       <span className="text-rose-300">Lasers {m.dynamicCycleSec}s</span>
                     )}

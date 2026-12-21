@@ -1,7 +1,8 @@
 import React from 'react';
-import { ArrowRight, Lock, Radio, Shield, Users } from 'lucide-react';
+import { ArrowRight, Crosshair, Lock, Shield, Zap } from 'lucide-react';
 import { ScreenId } from '../../types/game';
 import { audioEngine } from '../../utils/audio';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 interface WelcomeScreenProps {
   onPlayAsGuest: () => void;
@@ -27,39 +28,40 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
       <section className="grid lg:grid-cols-12 gap-8 items-stretch">
         <div className="lg:col-span-5 flex flex-col justify-center space-y-6">
           <p className="text-xs font-medium text-cyan-400 tracking-wide">
-            Tactical Stealth · Social Deception · Logic Infiltration
+            3D Tactical Stealth · 100 Unique Rooms · Single-Player
           </p>
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1] font-display">
-            Trust No Signal. Question Every Move.
+            Outsmart Every Room. Evade Every Bot.
           </h1>
           <p className="text-base text-slate-300 leading-relaxed max-w-xl">
-            Infiltrate the Meridian Research Facility across 100 escalating single-player operations or
-            join high-surveillance 4–8 player online rooms. Outsmart security patrols, decrypt terminals, and unmask
-            the covert Decoy before lockdown.
+            Infiltrate 100 distinct architectural compounds packed with Patrol Sentries, Crimson
+            Hunters, Violet Sweepers, and Emerald Scout orbs. Dash past lasers, fire radial EMP
+            pulses, and extract cleanly.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
-              onClick={handleAuth}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              onClick={handleGuest}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-sm font-semibold text-[#080c14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Sign In with Clerk
+              Play Now (Offline Ready)
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
-              onClick={handleGuest}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#0e1422] border border-slate-700 hover:border-cyan-500/50 text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              onClick={handleAuth}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#0e1422] border border-slate-700 hover:border-cyan-500/50 text-sm font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Play as Guest (Offline)
+              Sign In with Clerk
             </button>
+            <PWAInstallButton variant="hero" />
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-400 pt-1">
-            <span>100 Campaign Missions</span>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 pt-1">
+            <span>100 Unique Layouts</span>
             <span aria-hidden="true">·</span>
-            <span>Offline Ready</span>
+            <span>Zero-Lag Controls</span>
             <span aria-hidden="true">·</span>
-            <span>Desktop & Touch Controls</span>
+            <span>Installable Web App</span>
           </div>
         </div>
 
@@ -71,13 +73,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
             className="w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#080c14]/90 via-transparent to-transparent" />
-          <div className="absolute bottom-5 left-5 right-5 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="text-xs text-cyan-300 font-medium">Meridian Research Complex</p>
-              <p className="text-sm text-slate-200 mt-0.5">
-                Full 3D stealth vision cones, holographic decoys, and terminal ciphers
-              </p>
-            </div>
+          <div className="absolute bottom-5 left-5 right-5">
+            <p className="text-xs text-cyan-300 font-medium">Meridian Research Complex</p>
+            <p className="text-sm text-slate-200 mt-0.5">
+              10 architectural room types, live tactical radar, EMP disruptor, and Dash evasion
+            </p>
           </div>
         </div>
       </section>
@@ -86,37 +86,37 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onPlayAsGuest, onN
       <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-[#0e1422] border border-slate-800/90 rounded-xl p-5 space-y-2.5">
           <Shield className="w-5 h-5 text-cyan-400" />
-          <h2 className="text-base font-semibold text-white">100-Mission Campaign</h2>
+          <h2 className="text-base font-semibold text-white">100 Unique Rooms</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Progress from basic infiltration to dynamic laser grids and AI social deception across
-            three difficulty settings.
+            Atrium Rings, Twin Wings, Cross Vaults, Reactor Cores, Server Labyrinths, and Citadel
+            Spires — never the same floor twice.
           </p>
         </div>
 
         <div className="bg-[#0e1422] border border-slate-800/90 rounded-xl p-5 space-y-2.5">
-          <Radio className="w-5 h-5 text-blue-400" />
-          <h2 className="text-base font-semibold text-white">5 Tactical Gadgets</h2>
+          <Crosshair className="w-5 h-5 text-rose-400" />
+          <h2 className="text-base font-semibold text-white">4 Security Bot Classes</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Deploy Holo Decoys, Signal Scanners, Distraction Beacons, Kinetic Boosts, and Security
-            Bypasses.
+            Large compounds introduce fast Hunter interceptors, radial-pulse Sweepers, and
+            alert-relaying Scout orbs alongside Patrol drones.
           </p>
         </div>
 
         <div className="bg-[#0e1422] border border-slate-800/90 rounded-xl p-5 space-y-2.5">
-          <Users className="w-5 h-5 text-violet-400" />
-          <h2 className="text-base font-semibold text-white">Operative vs. Decoy</h2>
+          <Zap className="w-5 h-5 text-amber-400" />
+          <h2 className="text-base font-semibold text-white">Dash & EMP Disruptor</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Investigate NPC alibis offline or enter 4–8 player online rooms with private roles and
-            discussion voting.
+            Responsive zero-lag joystick and keyboard movement with stamina Dash evasion and radial
+            EMP bursts that stun nearby bots and cameras.
           </p>
         </div>
 
         <div className="bg-[#0e1422] border border-slate-800/90 rounded-xl p-5 space-y-2.5">
           <Lock className="w-5 h-5 text-emerald-400" />
-          <h2 className="text-base font-semibold text-white">Cloud & Local Sync</h2>
+          <h2 className="text-base font-semibold text-white">Install & Play Offline</h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Play immediately as a Guest offline, or link a Clerk account for cross-device progress
-            and global leaderboards.
+            Install Shadow Protocol directly to your phone or desktop for instant full-screen
+            offline infiltration and optional cloud sync.
           </p>
         </div>
       </section>
