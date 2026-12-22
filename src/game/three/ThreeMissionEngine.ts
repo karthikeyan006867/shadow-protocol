@@ -140,6 +140,7 @@ interface CameraUnitRuntime {
   coneMat: THREE.ShaderMaterial;
   worldX: number;
   worldZ: number;
+  lastConeAngle?: number;
 }
 
 interface AgentVisual {
@@ -156,6 +157,9 @@ interface AgentVisual {
   lastColor?: string;
   lastLeft?: number;
   lastTop?: number;
+  lastConeX?: number;
+  lastConeZ?: number;
+  lastConeAngle?: number;
 }
 
 interface LaserBarrierVisual {
@@ -264,6 +268,20 @@ export class ThreeMissionEngine {
   private renderTarget: THREE.WebGLRenderTarget | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private postPass: ShaderPass | null = null;
+  private viewportWidth = 1280;
+  private viewportHeight = 720;
+  private adaptiveDownshifted = false;
+  private adaptiveCheckFrames = 0;
+  private adaptiveCheckElapsed = 0;
+  private adaptiveLowStreak = 0;
+  private pageHidden = false;
+  private staticExtractDef: { x: number; z: number } | undefined;
+  private staticTaskDefs: Array<{
+    id: string;
+    x: number;
+    z: number;
+    diff: 'EASY' | 'MEDIUM' | 'HARD';
+  }> = [];
 
   private highDetailGroup = new THREE.Group();
   private ambientPoints: THREE.Points | null = null;
@@ -410,6 +428,8 @@ export class ThreeMissionEngine {
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl && s.antialias,
@@ -420,6 +440,8 @@ export class ThreeMissionEngine {
     this.renderer.toneMappingExposure = s.exposure;
     this.renderer.setPixelRatio(this.computeEffectivePixelRatio(s));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && s.shadowQuality !== 'off';
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = this.resolveShadowType(s.shadowSoftness);
     this.renderer.setSize(width, height);
     this.renderer.domElement.style.display = 'block';
@@ -452,35 +474,9 @@ export class ThreeMissionEngine {
       this.theme
     );
 
-    // HDR Selective Bloom + Tactical Post-Processing (hardware WebGL only)
-    if (!this.isSoftwareGl) {
-      const dpr = this.computeEffectivePixelRatio(s);
-      this.renderTarget = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(width * dpr)),
-        Math.max(1, Math.floor(height * dpr)),
-        { type: THREE.HalfFloatType }
-      );
-      this.composer = new EffectComposer(this.renderer, this.renderTarget);
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(width, height);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(
-          Math.max(1, Math.floor((width * dpr) / 2)),
-          Math.max(1, Math.floor((height * dpr) / 2))
-        ),
-        s.bloomStrength,
-        0.42,
-        0.96
-      );
-      this.bloomPass.enabled = s.bloomEnabled;
-      this.composer.addPass(this.bloomPass);
-
-      this.postPass = new ShaderPass(createTacticalPostShader());
-      this.postPass.uniforms.uChromaticEnabled.value = s.chromaticAlert ? 1 : 0;
-      this.composer.addPass(this.postPass);
-      this.composer.addPass(new OutputPass());
+    // Lazily create HDR Bloom / Post-Processing composer only when enabled
+    if (!this.isSoftwareGl && (s.bloomEnabled || s.chromaticAlert)) {
+      this.ensureComposer();
     }
 
     // Floating 3D-projected badge container
@@ -491,8 +487,30 @@ export class ThreeMissionEngine {
 
     this.promptBadgeEl = document.createElement('div');
     this.promptBadgeEl.style.cssText =
-      'position:absolute;top:0;left:0;display:none;transform:translate(-50%,-100%);padding:4px 10px;border-radius:6px;background:rgba(10,16,28,0.92);border:1px solid rgba(34,211,238,0.65);color:#e0f2fe;font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,0.45);';
+      'position:absolute;top:0;left:0;display:none;will-change:transform;padding:4px 10px;border-radius:6px;background:rgba(10,16,28,0.92);border:1px solid rgba(34,211,238,0.65);color:#e0f2fe;font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,0.45);';
     this.overlayLayer.appendChild(this.promptBadgeEl);
+
+    const extDef = this.mission.interactables.find((i) => i.type === 'extract');
+    this.staticExtractDef = extDef ? { x: extDef.x + 0.5, z: extDef.y + 0.5 } : undefined;
+    this.staticTaskDefs = this.mission.interactables
+      .filter(
+        (i) =>
+          i.type === 'terminal' ||
+          i.type === 'puzzle_terminal' ||
+          i.type === 'switch' ||
+          i.type === 'fragment'
+      )
+      .map((i) => ({
+        id: i.id,
+        x: i.x + 0.5,
+        z: i.y + 0.5,
+        diff:
+          i.type === 'puzzle_terminal'
+            ? ('HARD' as const)
+            : i.type === 'switch'
+            ? ('MEDIUM' as const)
+            : ('EASY' as const),
+      }));
 
     this.resetRuntimeState();
     this.setupLighting();
@@ -569,9 +587,47 @@ export class ThreeMissionEngine {
   }
 
   private computeEffectivePixelRatio(s: Settings): number {
-    if (this.isSoftwareGl) return 1;
-    const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
-    return THREE.MathUtils.clamp(baseDpr * s.renderScale, 0.5, 2.5);
+    if (this.isSoftwareGl || this.adaptiveDownshifted) return 1;
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
+    const maxCap = isMobile ? 1.5 : 1.75;
+    const baseDpr = Math.min(window.devicePixelRatio || 1, maxCap);
+    return THREE.MathUtils.clamp(baseDpr * s.renderScale, 0.5, maxCap);
+  }
+
+  private ensureComposer(): void {
+    if (this.composer || this.isSoftwareGl) return;
+    const s = this.config.settings;
+    const width = Math.max(this.viewportWidth, 320);
+    const height = Math.max(this.viewportHeight, 240);
+    const dpr = this.computeEffectivePixelRatio(s);
+    this.renderTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(width * dpr)),
+      Math.max(1, Math.floor(height * dpr)),
+      { type: THREE.HalfFloatType }
+    );
+    this.composer = new EffectComposer(this.renderer, this.renderTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(
+        Math.max(1, Math.floor((width * dpr) / 2)),
+        Math.max(1, Math.floor((height * dpr) / 2))
+      ),
+      s.bloomStrength,
+      0.4,
+      0.96
+    );
+    this.bloomPass.enabled = s.bloomEnabled;
+    this.composer.addPass(this.bloomPass);
+
+    this.postPass = new ShaderPass(createTacticalPostShader());
+    this.postPass.uniforms.uChromaticEnabled.value = s.chromaticAlert ? 1 : 0;
+    this.composer.addPass(this.postPass);
+    this.composer.addPass(new OutputPass());
   }
 
   private ensureEnvMap(): THREE.Texture {
@@ -589,9 +645,8 @@ export class ThreeMissionEngine {
     const isMobile =
       typeof window !== 'undefined' &&
       (window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
-    if (isMobile) return 1024;
-    if (quality === 'ultra') return 4096;
-    if (quality === 'high') return 2048;
+    if (isMobile || this.adaptiveDownshifted) return 1024;
+    if (quality === 'ultra') return 2048;
     return 1024;
   }
 
@@ -633,7 +688,7 @@ export class ThreeMissionEngine {
     this.keyLight.castShadow = !this.isSoftwareGl && s.shadowQuality !== 'off';
     const mapSz = this.resolveShadowSize(s.shadowQuality);
     this.keyLight.shadow.mapSize.set(mapSz, mapSz);
-    const d = 21;
+    const d = 18;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -696,8 +751,11 @@ export class ThreeMissionEngine {
     if (this.ambientPoints) {
       this.ambientPoints.visible = next.ambientParticles;
       const count =
-        next.particleFxDensity === 'low' ? 100 : next.particleFxDensity === 'high' ? 320 : 200;
+        next.particleFxDensity === 'low' ? 60 : next.particleFxDensity === 'high' ? 180 : 110;
       this.ambientPoints.geometry.setDrawRange(0, count);
+    }
+    if (!this.isSoftwareGl && (next.bloomEnabled || next.chromaticAlert)) {
+      this.ensureComposer();
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = next.bloomEnabled;
@@ -1079,7 +1137,7 @@ export class ThreeMissionEngine {
     const worldD = rows * TILE_SIZE;
     this.particleBounds = { w: worldW + 8, d: worldD + 8 };
 
-    const maxCount = 320;
+    const maxCount = 180;
     const positions = new Float32Array(maxCount * 3);
     const velocities = new Float32Array(maxCount * 3);
     for (let i = 0; i < maxCount; i++) {
@@ -1097,7 +1155,7 @@ export class ThreeMissionEngine {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const s = this.config.settings;
     const initialCount =
-      s.particleFxDensity === 'low' ? 100 : s.particleFxDensity === 'high' ? 320 : 200;
+      s.particleFxDensity === 'low' ? 60 : s.particleFxDensity === 'high' ? 180 : 110;
     geo.setDrawRange(0, initialCount);
 
     const canvas = document.createElement('canvas');
@@ -1212,10 +1270,10 @@ export class ThreeMissionEngine {
     const coneRays = this.isSoftwareGl
       ? 10
       : this.config.settings.particleFxDensity === 'low'
-      ? 10
+      ? 8
       : this.config.settings.particleFxDensity === 'high'
-      ? 20
-      : 14;
+      ? 16
+      : 12;
 
     // 4. Security Cameras
     for (const camDef of this.mission.cameras) {
@@ -1246,7 +1304,7 @@ export class ThreeMissionEngine {
       const runtime = createAgentRuntime(npcDef, TILE_SIZE);
       const badgeEl = document.createElement('div');
       badgeEl.style.cssText =
-        'position:absolute;top:0;left:0;display:none;transform:translate(-50%,-100%);padding:2px 7px;border-radius:4px;background:rgba(9,14,26,0.86);border:1px solid rgba(51,65,85,0.8);color:#f8fafc;font-family:JetBrains Mono,monospace;font-size:11px;white-space:nowrap;';
+        'position:absolute;top:0;left:0;display:none;will-change:transform;padding:2px 7px;border-radius:4px;background:rgba(9,14,26,0.86);border:1px solid rgba(51,65,85,0.8);color:#f8fafc;font-family:JetBrains Mono,monospace;font-size:11px;white-space:nowrap;';
       this.overlayLayer.appendChild(badgeEl);
 
       if (npcDef.kind === 'GUARD') {
@@ -1294,6 +1352,7 @@ export class ThreeMissionEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -1310,6 +1369,7 @@ export class ThreeMissionEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
@@ -1321,6 +1381,17 @@ export class ThreeMissionEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost, false);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
   }
+
+  private handleVisibilityChange = () => {
+    this.pageHidden = document.hidden;
+    if (!this.pageHidden) {
+      this.lastFrameTime = performance.now();
+      this.lastRenderTime = performance.now();
+    } else {
+      this.keysDown.clear();
+      this.joystickVec = { x: 0, y: 0 };
+    }
+  };
 
   private handleWindowBlur = () => {
     this.keysDown.clear();
@@ -1504,11 +1575,14 @@ export class ThreeMissionEngine {
     if (this.disposed) return;
     const width = Math.max(this.container.clientWidth, 320);
     const height = Math.max(this.container.clientHeight, 240);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    const dpr = this.computeEffectivePixelRatio(this.config.settings);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     if (this.composer) {
-      const dpr = this.computeEffectivePixelRatio(this.config.settings);
       this.composer.setPixelRatio(dpr);
       this.composer.setSize(width, height);
       this.bloomPass?.resolution.set(
@@ -2194,6 +2268,12 @@ export class ThreeMissionEngine {
 
   private tick(): void {
     if (this.disposed) return;
+    if (this.pageHidden) {
+      this.frameId = window.setTimeout(() => {
+        if (!this.disposed) this.tick();
+      }, 250);
+      return;
+    }
 
     const now = performance.now();
     const cap = this.config.settings.fpsCap;
@@ -2219,8 +2299,19 @@ export class ThreeMissionEngine {
     }
 
     this.updateVisualsAndCamera(dt);
+
+    // Update shadow map at 30 Hz instead of every frame to halve GPU shadow cost
+    if (this.renderer.shadowMap.enabled && (!this.isPaused || this.frameTick < 2) && this.frameTick % 2 === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
     const s = this.config.settings;
-    if (this.composer && !this.isSoftwareGl && (s.bloomEnabled || s.chromaticAlert)) {
+    if (
+      !this.isSoftwareGl &&
+      !this.adaptiveDownshifted &&
+      this.composer &&
+      (s.bloomEnabled || s.chromaticAlert)
+    ) {
       if (this.postPass) {
         this.postPass.uniforms.uTime.value = this.elapsedSec;
         this.postPass.uniforms.uAlert.value = THREE.MathUtils.clamp(this.alertLevel / 100, 0, 1);
@@ -2230,6 +2321,26 @@ export class ThreeMissionEngine {
       this.renderer.render(this.scene, this.camera);
     }
     this.updateProjectedBadges();
+
+    // Adaptive performance guard: downshift heavy effects once if sustained FPS stays low
+    if (!this.isSoftwareGl && !this.adaptiveDownshifted && !this.isPaused) {
+      this.adaptiveCheckFrames++;
+      this.adaptiveCheckElapsed += dt;
+      if (this.adaptiveCheckElapsed >= 1.0) {
+        const currentFps = this.adaptiveCheckFrames / this.adaptiveCheckElapsed;
+        if (currentFps < 26) {
+          this.adaptiveLowStreak++;
+          if (this.adaptiveLowStreak >= 2) {
+            this.adaptiveDownshifted = true;
+            this.handleResize();
+          }
+        } else {
+          this.adaptiveLowStreak = 0;
+        }
+        this.adaptiveCheckFrames = 0;
+        this.adaptiveCheckElapsed = 0;
+      }
+    }
 
     if (this.config.settings.showPerfOverlay && this.config.callbacks.onPerfSample) {
       this.perfFrames++;
@@ -2481,13 +2592,12 @@ export class ThreeMissionEngine {
     }
     this.wasDetectedLastFrame = spottedThisFrame;
 
-    // Stream live radar minimap snapshot (~8 Hz) for single-player & multiplayer
+    // Stream live radar minimap snapshot (~6 Hz) using cached static task list
     const minimapCb = this.config.callbacks.onMinimapSample ?? this.config.multiplayer?.onMinimapSample;
     if (minimapCb) {
       this.minimapEmitAcc += dt;
-      if (this.minimapEmitAcc >= 0.12) {
+      if (this.minimapEmitAcc >= 0.16) {
         this.minimapEmitAcc = 0;
-        const extDef = this.mission.interactables.find((i) => i.type === 'extract');
         minimapCb({
           cols: this.mission.tileGrid[0]?.length ?? 24,
           rows: this.mission.tileGrid.length,
@@ -2499,15 +2609,18 @@ export class ThreeMissionEngine {
           zoneCenterX: this.zoneCenterX / TILE_SIZE,
           zoneCenterZ: this.zoneCenterZ / TILE_SIZE,
           zoneMaxRadius: this.zoneMaxRadius / TILE_SIZE,
-          remotePlayers: Array.from(this.remotePlayers.entries()).map(([uid, rp]) => ({
-            uid,
-            username: rp.username,
-            x: rp.rig.root.position.x / TILE_SIZE,
-            z: rp.rig.root.position.z / TILE_SIZE,
-            hp: rp.hp,
-            suitColor: rp.suitColor,
-            eliminated: rp.eliminated,
-          })),
+          remotePlayers:
+            this.remotePlayers.size > 0
+              ? Array.from(this.remotePlayers.entries()).map(([uid, rp]) => ({
+                  uid,
+                  username: rp.username,
+                  x: rp.rig.root.position.x / TILE_SIZE,
+                  z: rp.rig.root.position.z / TILE_SIZE,
+                  hp: rp.hp,
+                  suitColor: rp.suitColor,
+                  eliminated: rp.eliminated,
+                }))
+              : [],
           bots: this.agentVisuals
             .filter((a) => a.kind === 'GUARD')
             .map((a) => ({
@@ -2518,16 +2631,14 @@ export class ThreeMissionEngine {
               alert: a.runtime.state === 'FOLLOW',
               botType: a.runtime.def.botType ?? 'PATROL',
             })),
-          tasks: this.mission.interactables
-            .filter((i) => i.type === 'terminal' || i.type === 'puzzle_terminal' || i.type === 'switch' || i.type === 'fragment')
-            .map((i) => ({
-              id: i.id,
-              x: i.x + 0.5,
-              z: i.y + 0.5,
-              diff: i.type === 'puzzle_terminal' ? 'HARD' : i.type === 'switch' ? 'MEDIUM' : 'EASY',
-              done: this.completedInteractables.has(i.id),
-            })),
-          extract: extDef ? { x: extDef.x + 0.5, z: extDef.y + 0.5 } : undefined,
+          tasks: this.staticTaskDefs.map((t) => ({
+            id: t.id,
+            x: t.x,
+            z: t.z,
+            diff: t.diff,
+            done: this.completedInteractables.has(t.id),
+          })),
+          extract: this.staticExtractDef,
         });
       }
     }
@@ -2560,9 +2671,9 @@ export class ThreeMissionEngine {
       }
     }
 
-    // Throttled HUD sync (~10Hz)
+    // Throttled HUD sync (~5 Hz) to keep React UI overhead minimal
     this.hudSyncAccumulator += dt;
-    if (this.hudSyncAccumulator >= 0.1) {
+    if (this.hudSyncAccumulator >= 0.2) {
       this.hudSyncAccumulator = 0;
       this.emitState();
     }
@@ -2810,7 +2921,11 @@ export class ThreeMissionEngine {
       cam.coneMesh.visible = active;
       if (active) {
         cam.coneMat.uniforms.uTime.value = this.elapsedSec;
-        if (refreshAllCones || (ci + this.frameTick) % 2 === 0) {
+        const moved =
+          cam.lastConeAngle === undefined ||
+          Math.abs(cam.currentAngleRad - cam.lastConeAngle) > 0.004;
+        if (refreshAllCones || (moved && (ci + this.frameTick) % 2 === 0)) {
+          cam.lastConeAngle = cam.currentAngleRad;
           this.updateVisionConeGeometry(
             cam.coneGeo,
             cam.worldX,
@@ -2823,7 +2938,7 @@ export class ThreeMissionEngine {
       }
     }
 
-    // 8. Guards & Researchers + Raycasted GLSL 3D Cones (round-robin after initial frames)
+    // 8. Guards & Researchers + Raycasted GLSL 3D Cones (dirty-checked & round-robin)
     for (let ai = 0; ai < this.agentVisuals.length; ai++) {
       const ag = this.agentVisuals[ai];
       const r = ag.runtime;
@@ -2867,7 +2982,17 @@ export class ThreeMissionEngine {
             ag.coneMat.uniforms.uColor.value.setHex(stateColor);
             ag.coneMat.uniforms.uOpacity.value = r.state === 'FOLLOW' ? 0.48 : 0.3;
             ag.coneMat.uniforms.uTime.value = this.elapsedSec;
-            if (refreshAllCones || (ai + this.frameTick) % 2 === 0) {
+            const dirty =
+              ag.lastConeX === undefined ||
+              ag.lastConeZ === undefined ||
+              ag.lastConeAngle === undefined ||
+              Math.abs(r.x - ag.lastConeX) > 0.02 ||
+              Math.abs(r.y - ag.lastConeZ) > 0.02 ||
+              Math.abs(r.angleRad - ag.lastConeAngle) > 0.008;
+            if (refreshAllCones || (dirty && (ai + this.frameTick) % 2 === 0)) {
+              ag.lastConeX = r.x;
+              ag.lastConeZ = r.y;
+              ag.lastConeAngle = r.angleRad;
               this.updateVisionConeGeometry(
                 ag.coneGeo,
                 r.x,
@@ -3083,8 +3208,8 @@ export class ThreeMissionEngine {
   }
 
   private updateProjectedBadges(): void {
-    const width = this.container.clientWidth;
-    const height = this.container.clientHeight;
+    const width = this.viewportWidth;
+    const height = this.viewportHeight;
     if (width <= 0 || height <= 0) return;
 
     const projectToScreen = (wx: number, wy: number, wz: number) => {
@@ -3151,12 +3276,9 @@ export class ThreeMissionEngine {
         ag.badgeEl.style.color = color;
         ag.lastColor = color;
       }
-      if (ag.lastLeft !== lx) {
-        ag.badgeEl.style.left = `${lx}px`;
+      if (ag.lastLeft !== lx || ag.lastTop !== ly) {
+        ag.badgeEl.style.transform = `translate3d(${lx}px,${ly}px,0) translate(-50%,-100%)`;
         ag.lastLeft = lx;
-      }
-      if (ag.lastTop !== ly) {
-        ag.badgeEl.style.top = `${ly}px`;
         ag.lastTop = ly;
       }
     }
@@ -3185,12 +3307,9 @@ export class ThreeMissionEngine {
         rp.badgeEl.style.display = 'block';
         rp.lastVisible = true;
       }
-      if (rp.lastLeft !== lx) {
-        rp.badgeEl.style.left = `${lx}px`;
+      if (rp.lastLeft !== lx || rp.lastTop !== ly) {
+        rp.badgeEl.style.transform = `translate3d(${lx}px,${ly}px,0) translate(-50%,-100%)`;
         rp.lastLeft = lx;
-      }
-      if (rp.lastTop !== ly) {
-        rp.badgeEl.style.top = `${ly}px`;
         rp.lastTop = ly;
       }
       if (rp.lastBorder !== rp.suitColor) {
@@ -3231,12 +3350,9 @@ export class ThreeMissionEngine {
           this.promptBadgeEl.textContent = text;
           this.promptLastText = text;
         }
-        if (this.promptLastLeft !== lx) {
-          this.promptBadgeEl.style.left = `${lx}px`;
+        if (this.promptLastLeft !== lx || this.promptLastTop !== ly) {
+          this.promptBadgeEl.style.transform = `translate3d(${lx}px,${ly}px,0) translate(-50%,-100%)`;
           this.promptLastLeft = lx;
-        }
-        if (this.promptLastTop !== ly) {
-          this.promptBadgeEl.style.top = `${ly}px`;
           this.promptLastTop = ly;
         }
         return;

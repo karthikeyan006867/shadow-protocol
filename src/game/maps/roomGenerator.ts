@@ -171,36 +171,97 @@ function cameraSeesSpawn(grid: string[], spawn: Pt, cam: SecurityCameraDef): boo
   return hasTileLOS(grid, ox, oy, sx, sy);
 }
 
-function bfsDistances(grid: string[][], start: Pt, blockDoors = false): Map<string, number> {
+function bfsDistances(
+  grid: string[][],
+  start: Pt,
+  blockDoors = false
+): { dist: Int32Array; count: number; cols: number } {
   const rows = grid.length;
   const cols = grid[0].length;
-  const dist = new Map<string, number>();
-  const q: Pt[] = [start];
-  dist.set(ptKey(start), 0);
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
+  const total = rows * cols;
+  const dist = new Int32Array(total);
+  dist.fill(-1);
+  const qx = new Int16Array(total);
+  const qy = new Int16Array(total);
   let head = 0;
-  while (head < q.length) {
-    const cur = q[head++];
-    const curD = dist.get(ptKey(cur)) ?? 0;
-    for (const [dx, dy] of dirs) {
-      const nx = cur.x + dx;
-      const ny = cur.y + dy;
-      if (nx <= 0 || nx >= cols - 1 || ny <= 0 || ny >= rows - 1) continue;
-      const ch = grid[ny][nx];
-      if (ch === '#' || ch === '=') continue;
-      if (blockDoors && ch === 'D') continue;
-      const k = `${nx},${ny}`;
-      if (dist.has(k)) continue;
-      dist.set(k, curD + 1);
-      q.push({ x: nx, y: ny });
+  let tail = 0;
+  const startIdx = start.y * cols + start.x;
+  dist[startIdx] = 0;
+  qx[tail] = start.x;
+  qy[tail] = start.y;
+  tail++;
+  let count = 1;
+
+  while (head < tail) {
+    const cx = qx[head];
+    const cy = qy[head];
+    head++;
+    const nextD = dist[cy * cols + cx] + 1;
+
+    // Right
+    let nx = cx + 1;
+    let ny = cy;
+    if (nx < cols - 1) {
+      const idx = ny * cols + nx;
+      if (dist[idx] === -1) {
+        const ch = grid[ny][nx];
+        if (ch !== '#' && ch !== '=' && (!blockDoors || ch !== 'D')) {
+          dist[idx] = nextD;
+          qx[tail] = nx;
+          qy[tail] = ny;
+          tail++;
+          count++;
+        }
+      }
+    }
+    // Left
+    nx = cx - 1;
+    if (nx > 0) {
+      const idx = ny * cols + nx;
+      if (dist[idx] === -1) {
+        const ch = grid[ny][nx];
+        if (ch !== '#' && ch !== '=' && (!blockDoors || ch !== 'D')) {
+          dist[idx] = nextD;
+          qx[tail] = nx;
+          qy[tail] = ny;
+          tail++;
+          count++;
+        }
+      }
+    }
+    // Down
+    nx = cx;
+    ny = cy + 1;
+    if (ny < rows - 1) {
+      const idx = ny * cols + nx;
+      if (dist[idx] === -1) {
+        const ch = grid[ny][nx];
+        if (ch !== '#' && ch !== '=' && (!blockDoors || ch !== 'D')) {
+          dist[idx] = nextD;
+          qx[tail] = nx;
+          qy[tail] = ny;
+          tail++;
+          count++;
+        }
+      }
+    }
+    // Up
+    ny = cy - 1;
+    if (ny > 0) {
+      const idx = ny * cols + nx;
+      if (dist[idx] === -1) {
+        const ch = grid[ny][nx];
+        if (ch !== '#' && ch !== '=' && (!blockDoors || ch !== 'D')) {
+          dist[idx] = nextD;
+          qx[tail] = nx;
+          qy[tail] = ny;
+          tail++;
+          count++;
+        }
+      }
     }
   }
-  return dist;
+  return { dist, count, cols };
 }
 
 function carveLine(grid: string[][], x1: number, y1: number, x2: number, y2: number, ch = '.'): void {
@@ -623,7 +684,11 @@ export function generateAllUniqueCampaignMissions(
     let grid: string[][] = [];
     let strGrid: string[] = [];
     let spawn: Pt = { x: 2, y: height - 2 };
-    let distMap = new Map<string, number>();
+    let bfsResult: { dist: Int32Array; count: number; cols: number } = {
+      dist: new Int32Array(0),
+      count: 0,
+      cols: width,
+    };
 
     while (attempt < 12) {
       const rand = mulberry32(missionNum * 7919 + attempt * 104729 + 31337);
@@ -636,18 +701,18 @@ export function generateAllUniqueCampaignMissions(
       setCell(grid, spawn.x, spawn.y - 1, '.');
 
       // Ensure connectivity by carving a clean fallback corridor if unreachable pockets exceed 30%
-      distMap = bfsDistances(grid, spawn, false);
+      bfsResult = bfsDistances(grid, spawn, false);
       let openTiles = 0;
       for (let y = 1; y < height - 1; y++) {
         for (let x = 1; x < width - 1; x++) {
           if (isFloorish(grid, x, y)) openTiles++;
         }
       }
-      if (distMap.size < openTiles * 0.72) {
+      if (bfsResult.count < openTiles * 0.72) {
         // Carve guaranteed center highways to connect isolated wings
         carveLine(grid, 2, Math.floor(height / 2), width - 3, Math.floor(height / 2), '.');
         carveLine(grid, Math.floor(width / 2), 2, Math.floor(width / 2), height - 3, '.');
-        distMap = bfsDistances(grid, spawn, false);
+        bfsResult = bfsDistances(grid, spawn, false);
       }
 
       strGrid = grid.map((r) => r.join(''));
@@ -660,13 +725,19 @@ export function generateAllUniqueCampaignMissions(
     }
 
     const rand = mulberry32(missionNum * 9973 + 55109);
+    const { dist: distArr, cols: distCols } = bfsResult;
+    const distAt = (x: number, y: number): number => distArr[y * distCols + x];
     const reachable: Pt[] = [];
-    for (const [k, d] of distMap.entries()) {
-      if (d < 4) continue;
-      const [xs, ys] = k.split(',').map(Number);
-      if (grid[ys][xs] === '.') reachable.push({ x: xs, y: ys });
+    for (let y = 1; y < height - 1; y++) {
+      const rowOff = y * distCols;
+      const row = grid[y];
+      for (let x = 1; x < width - 1; x++) {
+        if (distArr[rowOff + x] >= 4 && row[x] === '.') {
+          reachable.push({ x, y });
+        }
+      }
     }
-    reachable.sort((a, b) => (distMap.get(ptKey(b)) ?? 0) - (distMap.get(ptKey(a)) ?? 0));
+    reachable.sort((a, b) => distArr[b.y * distCols + b.x] - distArr[a.y * distCols + a.x]);
 
     const occupied = new Set<string>([ptKey(spawn)]);
     const claimTile = (pool: Pt[], minDistFromUsed = 3.2): Pt | null => {
@@ -704,7 +775,7 @@ export function generateAllUniqueCampaignMissions(
 
     // Shuffle remaining reachable tiles for varied objective distribution
     const midPool = reachable
-      .filter((p) => !occupied.has(ptKey(p)) && (distMap.get(ptKey(p)) ?? 0) >= 6)
+      .filter((p) => !occupied.has(ptKey(p)) && distAt(p.x, p.y) >= 6)
       .sort(() => rand() - 0.5);
 
     const interactables: MapInteractable[] = [];
@@ -874,7 +945,7 @@ export function generateAllUniqueCampaignMissions(
       : Math.min(3, 1 + Math.floor(missionNum / 4));
 
     const botPool = reachable
-      .filter((p) => (distMap.get(ptKey(p)) ?? 0) >= 8 && Math.hypot(p.x - spawn.x, p.y - spawn.y) >= 8)
+      .filter((p) => distAt(p.x, p.y) >= 8 && Math.hypot(p.x - spawn.x, p.y - spawn.y) >= 8)
       .sort(() => rand() - 0.5);
 
     const npcs: NPC[] = [];

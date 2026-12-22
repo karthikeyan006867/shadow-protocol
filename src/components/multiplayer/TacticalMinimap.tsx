@@ -13,8 +13,9 @@ interface TacticalMinimapProps {
   showZone?: boolean;
 }
 
-export const TacticalMinimap = forwardRef<TacticalMinimapHandle, TacticalMinimapProps>(
-  ({ mission, snapshot = null, compact = false, showZone = true }, ref) => {
+export const TacticalMinimap = React.memo(
+  forwardRef<TacticalMinimapHandle, TacticalMinimapProps>(
+    ({ mission, snapshot = null, compact = false, showZone = true }, ref) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const zoneLabelRef = useRef<HTMLSpanElement>(null);
     const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -239,6 +240,7 @@ export const TacticalMinimap = forwardRef<TacticalMinimapHandle, TacticalMinimap
       </div>
     );
   }
+  )
 );
 
 TacticalMinimap.displayName = 'TacticalMinimap';

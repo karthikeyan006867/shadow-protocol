@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -213,6 +213,10 @@ export const GameViewport: React.FC<GameViewportProps> = ({
     setRestartKey((k) => k + 1);
   };
 
+  const handleJoystickChange = useCallback((vx: number, vy: number) => {
+    controllerRef.current?.setJoystickVector(vx, vy);
+  }, []);
+
   const toggleTouchSprint = () => {
     const next = !touchSprinting;
     setTouchSprinting(next);
@@ -405,7 +409,7 @@ export const GameViewport: React.FC<GameViewportProps> = ({
             <div className="pointer-events-auto">
               <VirtualJoystick
                 size={player.settings.touchJoystickSize}
-                onChange={(vx, vy) => controllerRef.current?.setJoystickVector(vx, vy)}
+                onChange={handleJoystickChange}
               />
             </div>
 

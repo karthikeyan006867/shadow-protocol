@@ -603,15 +603,15 @@ export function createFacilityMaterials(
       color: theme.glassHex,
       attenuationColor: new THREE.Color(theme.trimHex),
       attenuationDistance: 1.2,
-      roughness: 0.06,
-      metalness: 0.04,
+      roughness: 0.08,
+      metalness: useTransmission ? 0.04 : 0.14,
       transmission: useTransmission ? 0.84 : 0,
       transparent: true,
-      opacity: useTransmission ? 0.94 : 0.36,
+      opacity: useTransmission ? 0.94 : 0.42,
       ior: 1.52,
       thickness: 0.4,
-      clearcoat: useTransmission ? 1.0 : 0.3,
-      clearcoatRoughness: 0.05,
+      clearcoat: useTransmission ? 1.0 : 0.85,
+      clearcoatRoughness: 0.06,
       depthWrite: false,
     })
   );
@@ -687,13 +687,11 @@ export function createFacilityMaterials(
     new THREE.MeshPhysicalMaterial({
       color: suitHex,
       emissive: suitHex,
-      emissiveIntensity: 1.55,
+      emissiveIntensity: 1.45,
       roughness: 0.08,
       metalness: 0.88,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      iridescence: isSoftwareGl ? 0 : 0.75,
-      iridescenceIOR: 1.35,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.06,
     })
   );
 
@@ -738,8 +736,9 @@ export function createFacilityMaterials(
       });
       const useTrans = !isSoftwareGl && translucent;
       glassMat.transmission = useTrans ? 0.84 : 0;
-      glassMat.opacity = useTrans ? 0.94 : 0.36;
-      glassMat.clearcoat = useTrans ? 1.0 : 0.3;
+      glassMat.metalness = useTrans ? 0.04 : 0.14;
+      glassMat.opacity = useTrans ? 0.94 : 0.42;
+      glassMat.clearcoat = useTrans ? 1.0 : 0.85;
       glassMat.needsUpdate = true;
     },
     dispose: () => {

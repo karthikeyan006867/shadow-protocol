@@ -16,7 +16,7 @@ const SIZE_CONFIG: Record<TouchJoystickSize, { boxClass: string; maxRadius: numb
  * Zero-lag VirtualJoystick that updates the knob DOM transform directly via ref
  * so continuous thumb dragging triggers zero React re-renders.
  */
-export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
+export const VirtualJoystick: React.FC<VirtualJoystickProps> = React.memo(({
   size = 'standard',
   onChange,
 }) => {
@@ -97,4 +97,4 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
       />
     </div>
   );
-};
+});
